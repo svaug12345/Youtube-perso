@@ -174,6 +174,28 @@ await parPaquets(aTraiter, 6, async (c) => {
   console.log(`✓ ${r.titre} : ${r.videos.length} vidéos, ${r.shorts.length} shorts`);
 });
 
+// ---------------------------------------------------------------------------------------------
+// Durée des vidéos (affichée en bas à droite des miniatures, comme sur YouTube).
+// Le flux RSS ne la donne pas : on lit la page de chaque NOUVELLE vidéo (champ "lengthSeconds")
+// et on la mémorise dans .cache/durees.json pour ne jamais redemander la même.
+// ---------------------------------------------------------------------------------------------
+const DUREES_FILE = ".cache/durees.json";
+let durees = {};
+try { durees = JSON.parse(await fs.readFile(DUREES_FILE, "utf8")); } catch { /* première fois */ }
+const aMesurer = [...videos, ...decouverte].filter((v) => !(v.id in durees)).slice(0, 150); // 150 max par passage
+await parPaquets(aMesurer, 6, async (v) => {
+  const html = await get(`https://www.youtube.com/watch?v=${v.id}`);
+  const s = html?.match(/"lengthSeconds":"(\d+)"/)?.[1];
+  if (s) durees[v.id] = +s;                    // sinon on réessaiera au prochain passage
+});
+for (const v of [...videos, ...decouverte]) if (durees[v.id]) v.duree = durees[v.id];
+// On oublie les durées des vidéos sorties du fil, pour que le fichier ne grossisse pas sans fin.
+const presents = new Set([...videos, ...decouverte].map((v) => v.id));
+for (const id of Object.keys(durees)) if (!presents.has(id)) delete durees[id];
+await fs.mkdir(path.dirname(DUREES_FILE), { recursive: true });
+await fs.writeFile(DUREES_FILE, JSON.stringify(durees));
+console.log(`Durées : ${aMesurer.length} nouvelles vidéos mesurées`);
+
 // Plus récentes d'abord.
 const parDate = (a, b) => b.date.localeCompare(a.date);
 videos.sort(parDate);

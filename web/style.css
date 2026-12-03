@@ -1,17 +1,18 @@
 /* =============================================================================================
-   Mes Chaînes — couleurs de la charte SV (thème sombre, teal)
+   Mes Chaînes v2.1 — thème sombre « façon YouTube », avec la touche teal de la charte SV
    Les couleurs sont des « variables » : on les change ici, tout le site suit.
    ============================================================================================= */
 :root {
-  --fond: #0E1A1C;          /* surface */
-  --carte: #152427;         /* surface surélevée */
-  --filet: #26393C;         /* traits, fonds discrets */
-  --texte: #E6F1F1;
-  --gris: #9DB3B5;
-  --teal: #3CC2B8;          /* couleur de la marque */
-  --sur-teal: #062022;      /* texte posé sur le teal */
-  --teal-doux: #1C4245;     /* sélection, badges */
-  --rayon: 14px;
+  --fond: #0f0f0f;          /* noir YouTube */
+  --carte: #212121;         /* fonds surélevés (menus, feuilles) */
+  --pastille: #272727;      /* pastilles de filtres */
+  --filet: #3a3a3a;
+  --texte: #f1f1f1;
+  --gris: #aaaaaa;
+  --rouge: #ff0033;         /* barre de progression, comme YouTube */
+  --teal: #3CC2B8;          /* touche SV : boutons principaux */
+  --sur-teal: #062022;
+  --haut-onglets: 56px;
   --bas: env(safe-area-inset-bottom, 0px);  /* la barre de gestes Android */
   color-scheme: dark;
 }
@@ -19,11 +20,12 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--fond); color: var(--texte); }
 body {
-  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 14px/1.4 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
   min-height: 100dvh;
-  padding-bottom: calc(68px + var(--bas));  /* place pour la barre d'onglets */
-  overscroll-behavior-y: contain;
+  padding-bottom: calc(var(--haut-onglets) + 8px + var(--bas));
+  overscroll-behavior-y: contain;            /* on gère nous-mêmes « tirer pour rafraîchir » */
 }
+body.avec-mini { padding-bottom: calc(var(--haut-onglets) + 72px + var(--bas)); }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
 [hidden] { display: none !important; }
@@ -31,136 +33,176 @@ svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
 /* ---------- En-tête ---------- */
 .top {
   position: sticky; top: 0; z-index: 5;
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 16px 8px; background: var(--fond);
+  display: flex; align-items: center; gap: 4px;
+  height: 52px; padding: 0 6px 0 14px; background: var(--fond);
 }
-.top h1 { font-size: 22px; margin: 0; font-weight: 700; letter-spacing: -.01em; }
-.maj { color: var(--gris); font-size: 12px; margin-left: auto; }
-.icone { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--gris); }
-.icone:active { background: var(--filet); }
+.logo { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 18px; letter-spacing: -.03em; }
+.logo-icone { width: 28px; height: 20px; }
+.maj { color: var(--gris); font-size: 11px; margin-left: auto; margin-right: 4px; }
+.icone { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--texte); }
+.icone:active { background: var(--pastille); }
 
-/* ---------- Filtres (pastilles) ---------- */
+.top.recherche { padding-left: 4px; gap: 6px; }
+.top.recherche input {
+  flex: 1; height: 38px; border-radius: 99px; border: 0; padding: 0 16px;
+  background: var(--pastille); color: var(--texte); font: inherit; font-size: 15px; outline: none;
+}
+
+/* ---------- Tirer pour rafraîchir ---------- */
+.rafraichir {
+  position: fixed; top: 0; left: 50%; z-index: 7; width: 38px; height: 38px; margin-left: -19px;
+  border-radius: 50%; background: var(--carte); display: grid; place-items: center;
+  transform: translateY(-50px); color: var(--texte); box-shadow: 0 2px 8px rgba(0,0,0,.5);
+  pointer-events: none;
+}
+.rafraichir svg { width: 22px; height: 22px; }
+.rafraichir.tourne svg { animation: tourne .8s linear infinite; }
+@keyframes tourne { to { transform: rotate(360deg); } }
+
+/* ---------- Pastilles de filtres ---------- */
 .filtres {
-  position: sticky; top: 56px; z-index: 4; background: var(--fond);
-  display: flex; gap: 8px; overflow-x: auto; padding: 4px 16px 10px;
+  position: sticky; top: 52px; z-index: 4; background: var(--fond);
+  display: flex; gap: 10px; overflow-x: auto; padding: 4px 12px 12px;
   scrollbar-width: none;
 }
 .filtres::-webkit-scrollbar { display: none; }
 .filtres:empty { display: none; }
 .pastille {
-  flex: none; padding: 7px 14px; border-radius: 99px;
-  background: var(--carte); color: var(--texte); font-size: 14px; white-space: nowrap;
-  border: 1px solid var(--filet);
+  flex: none; padding: 6px 12px; border-radius: 8px;
+  background: var(--pastille); color: var(--texte); font-size: 14px; font-weight: 500; white-space: nowrap;
 }
-.pastille.actif { background: var(--teal); color: var(--sur-teal); border-color: var(--teal); font-weight: 600; }
-.pastille.discret { color: var(--gris); }
+.pastille.actif { background: var(--texte); color: var(--fond); }
 
-/* ---------- Liste de vidéos ---------- */
-.contenu { padding: 0 16px; max-width: 900px; margin: 0 auto; }
-.grille { display: grid; gap: 18px; grid-template-columns: 1fr; }
-@media (min-width: 640px) { .grille { grid-template-columns: 1fr 1fr; } }
+/* ---------- Liste de vidéos (bord à bord sur téléphone, comme l'appli YouTube) ---------- */
+.contenu { max-width: 1100px; margin: 0 auto; }
+.grille { display: grid; gap: 22px; grid-template-columns: 1fr; }
+@media (min-width: 640px) {
+  .contenu { padding: 0 16px; }
+  .grille { grid-template-columns: 1fr 1fr; gap: 28px 16px; }
+  .vignette { border-radius: 12px; }
+}
+@media (min-width: 1000px) { .grille { grid-template-columns: 1fr 1fr 1fr; } }
 
-.video { position: relative; }
 .vignette {
-  display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--rayon);
-  overflow: hidden; background: var(--carte); position: relative;
+  display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  background: var(--carte); position: relative; padding: 0;
 }
 .vignette img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.video.vue .vignette img { opacity: .45; }
-.badge {
-  position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px;
-  background: var(--teal-doux); color: var(--teal); font-size: 11px; font-weight: 700; letter-spacing: .05em;
+.duree {
+  position: absolute; right: 8px; bottom: 8px; padding: 1px 4px; border-radius: 4px;
+  background: rgba(0,0,0,.8); color: #fff; font-size: 12px; font-weight: 500;
 }
-.ligne { display: flex; gap: 10px; margin-top: 10px; align-items: flex-start; }
-.avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--filet); flex: none; object-fit: cover; }
+/* Barre rouge de progression : vidéo commencée (ou vue en entier) */
+.progression { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.35); }
+.progression i { display: block; height: 100%; background: var(--rouge); }
+.ligne { display: flex; gap: 12px; padding: 12px 12px 0; align-items: flex-start; }
+@media (min-width: 640px) { .ligne { padding: 12px 0 0; } }
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--pastille); flex: none; object-fit: cover; }
 .textes { flex: 1; min-width: 0; }
 .video h3 {
-  margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3;
+  margin: 0; font-size: 15px; font-weight: 500; line-height: 1.35;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.meta { color: var(--gris); font-size: 13px; margin-top: 3px; }
-.plus { width: 34px; height: 34px; margin-right: -8px; color: var(--gris); display: grid; place-items: center; border-radius: 50%; }
+.meta { color: var(--gris); font-size: 12px; margin-top: 3px; }
+.plus { width: 32px; height: 32px; margin-right: -6px; display: grid; place-items: center; border-radius: 50%; }
+.plus svg { width: 20px; height: 20px; }
 
 /* Pouces de l'onglet Découvrir */
-.pouces { display: flex; gap: 8px; margin-top: 8px; padding-left: 44px; }
+.pouces { display: flex; gap: 8px; margin-top: 10px; padding-left: 60px; }
 .pouces button {
   display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px;
-  background: var(--carte); border: 1px solid var(--filet); color: var(--gris); font-size: 13px;
+  background: var(--pastille); font-size: 13px; font-weight: 500;
 }
 .pouces svg { width: 18px; height: 18px; }
 
 /* ---------- Shorts : grille de vignettes verticales ---------- */
-.grille-shorts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.short { position: relative; aspect-ratio: 9 / 16; border-radius: var(--rayon); overflow: hidden; background: var(--carte); text-align: left; padding: 0; }
+.grille-shorts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; padding: 0 4px; }
+.short { position: relative; aspect-ratio: 9 / 16; border-radius: 8px; overflow: hidden; background: var(--carte); text-align: left; padding: 0; }
 .short img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.short.vue img { opacity: .45; }
 .short .legende {
-  position: absolute; inset: auto 0 0 0; padding: 30px 10px 10px;
+  position: absolute; inset: auto 0 0 0; padding: 36px 10px 10px;
   background: linear-gradient(transparent, rgba(0,0,0,.85));
-  font-size: 13px; font-weight: 600; line-height: 1.25;
+  font-size: 14px; font-weight: 500; line-height: 1.25;
 }
-.short .legende small { display: block; color: #cfdcdc; font-weight: 400; margin-top: 2px; }
+.short .legende small { display: block; color: #ddd; font-weight: 400; font-size: 12px; margin-top: 3px; }
 
-/* ---------- Titres de section, messages vides ---------- */
-.section { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 22px 0 12px; }
-.section h2 { white-space: nowrap; }
-.section:first-child { margin-top: 6px; }
-.section h2 { font-size: 17px; margin: 0; }
-.section span { color: var(--gris); font-size: 13px; }
-.vide { text-align: center; color: var(--gris); padding: 40px 20px; }
+/* ---------- Titres de section, messages vides, boutons ---------- */
+.section { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 24px 12px 12px; }
+.section:first-child { margin-top: 4px; }
+.section h2 { font-size: 18px; margin: 0; white-space: nowrap; }
+.section span { color: var(--gris); font-size: 12px; }
+.vide { text-align: center; color: var(--gris); padding: 48px 24px; }
 .vide strong { display: block; color: var(--texte); font-size: 16px; margin-bottom: 6px; }
 .bouton {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 11px 18px; border-radius: 99px; background: var(--teal); color: var(--sur-teal);
+  padding: 10px 16px; border-radius: 99px; background: var(--teal); color: var(--sur-teal);
   font-weight: 600; text-decoration: none; margin-top: 14px;
 }
-.bouton.secondaire { background: var(--carte); color: var(--texte); border: 1px solid var(--filet); }
-.encart {
-  background: var(--carte); border: 1px solid var(--filet); border-radius: var(--rayon);
-  padding: 16px; color: var(--gris);
-}
+.bouton.secondaire { background: var(--pastille); color: var(--texte); }
+.encart { background: var(--carte); border-radius: 12px; padding: 16px; color: var(--gris); margin: 0 12px; }
 .encart strong { color: var(--texte); }
 
 /* ---------- Barre d'onglets ---------- */
 .onglets {
   position: fixed; inset: auto 0 0 0; z-index: 6;
   display: grid; grid-template-columns: repeat(4, 1fr);
-  background: rgba(14, 26, 28, .96); border-top: 1px solid var(--filet);
-  padding-bottom: var(--bas); backdrop-filter: blur(8px);
+  background: var(--fond); border-top: 1px solid #272727;
+  padding-bottom: var(--bas); height: calc(var(--haut-onglets) + var(--bas));
 }
-.onglets button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 10px; color: var(--gris); font-size: 12px; }
-.onglets button.actif { color: var(--teal); }
-.onglets button.actif svg { background: var(--teal-doux); border-radius: 99px; width: 52px; padding: 2px 14px; height: 28px; }
+.onglets button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--texte); font-size: 10px; }
+.onglets button svg { width: 24px; height: 24px; opacity: .75; }
+.onglets button.actif svg { opacity: 1; }
+.onglets button:not(.actif) svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
 
-/* ---------- Lecteur ---------- */
-.lecteur { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; overflow-y: auto; }
-.lecteur-haut { display: flex; justify-content: flex-end; padding: 6px 8px; padding-top: max(6px, env(safe-area-inset-top)); }
-.lecteur-haut .icone { color: #fff; }
+/* ---------- Lecteur plein écran ---------- */
+.lecteur { position: fixed; inset: 0; z-index: 20; background: var(--fond); display: flex; flex-direction: column; overflow-y: auto; }
+.lecteur-haut { display: flex; padding: 4px 6px; padding-top: max(4px, env(safe-area-inset-top)); background: #000; }
+.lecteur-ligne { display: flex; align-items: center; background: #000; flex: none; }
 .lecteur-cadre { width: 100%; aspect-ratio: 16 / 9; background: #000; flex: none; }
-.lecteur.vertical .lecteur-cadre { aspect-ratio: auto; flex: 1; min-height: 60vh; }
-.lecteur-cadre iframe { width: 100%; height: 100%; border: 0; display: block; }
-.lecteur-infos { padding: 16px; background: var(--fond); flex: 1; }
+.lecteur.vertical .lecteur-ligne { flex: 1; min-height: 62vh; }
+.lecteur.vertical .lecteur-cadre { aspect-ratio: auto; height: 100%; }
+.lecteur-cadre iframe, .lecteur-cadre > div { width: 100%; height: 100%; border: 0; display: block; }
+.lecteur-infos { padding: 12px; flex: 1; }
 .lecteur.vertical .lecteur-infos { flex: none; }
-.lecteur-infos h2 { font-size: 18px; margin: 0 0 6px; line-height: 1.3; }
-.lecteur-infos .desc { color: var(--gris); font-size: 14px; white-space: pre-line; margin-top: 12px; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.actions .bouton { margin-top: 0; padding: 9px 14px; font-size: 14px; }
+.lecteur-infos h2 { font-size: 18px; font-weight: 600; margin: 0 0 6px; line-height: 1.3; }
+.chaine-ligne { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-weight: 500; }
+.lecteur-infos .desc { color: var(--texte); font-size: 13px; white-space: pre-line; margin-top: 12px; background: var(--carte); border-radius: 12px; padding: 12px; }
+.actions { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
+.actions .bouton { margin-top: 0; padding: 8px 14px; font-size: 14px; flex: none; }
 .actions svg { width: 18px; height: 18px; }
+.mini, .mini-progression { display: none; }
+
+/* ---------- Mini-lecteur (au-dessus des onglets, comme YouTube) ---------- */
+.lecteur.reduit {
+  inset: auto 0 calc(var(--haut-onglets) + var(--bas)) 0; height: 64px;
+  overflow: hidden; background: var(--carte); z-index: 6; border-top: 1px solid #272727;
+}
+.lecteur.reduit .lecteur-haut, .lecteur.reduit .lecteur-infos { display: none; }
+.lecteur.reduit .lecteur-ligne { background: var(--carte); height: 61px; flex: none; min-height: 0; }
+.lecteur.reduit .lecteur-cadre { width: 108px; height: 61px; aspect-ratio: auto; }
+.lecteur.reduit .mini { display: flex; flex: 1; align-items: center; min-width: 0; }
+.mini-textes { flex: 1; min-width: 0; padding: 0 10px; cursor: pointer; }
+.mini-textes b, .mini-textes small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-textes b { font-size: 13px; font-weight: 500; }
+.mini-textes small { color: var(--gris); font-size: 12px; }
+.lecteur.reduit .mini-progression { display: block; height: 3px; background: #444; }
+.mini-progression i { display: block; height: 100%; width: 0; background: var(--rouge); }
 
 /* ---------- Feuille du bas (menu ⋮, réglages) ---------- */
-.voile { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); }
+.voile { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.6); }
 .feuille {
-  position: fixed; inset: auto 0 0 0; z-index: 31; max-height: 88dvh; overflow-y: auto;
-  background: var(--carte); border-radius: 20px 20px 0 0; padding: 10px 0 calc(16px + var(--bas));
+  position: fixed; inset: auto 8px 8px 8px; z-index: 31; max-height: 86dvh; overflow-y: auto;
+  background: var(--carte); border-radius: 16px; padding: 8px 0 calc(12px + var(--bas));
   animation: monte .18s ease-out;
 }
 @keyframes monte { from { transform: translateY(30px); opacity: 0; } }
-.feuille .poignee { width: 40px; height: 4px; border-radius: 4px; background: var(--filet); margin: 0 auto 10px; }
-.feuille h2 { font-size: 16px; margin: 4px 20px 10px; }
-.feuille .choix { display: flex; align-items: center; gap: 14px; width: 100%; padding: 13px 20px; text-align: left; }
-.feuille .choix:active { background: var(--filet); }
-.feuille .choix svg { color: var(--gris); }
+.feuille .poignee { width: 36px; height: 4px; border-radius: 4px; background: #555; margin: 0 auto 8px; }
+.feuille h2 { font-size: 15px; margin: 4px 20px 8px; font-weight: 500; color: var(--gris);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.feuille .choix { display: flex; align-items: center; gap: 16px; width: 100%; padding: 12px 20px; text-align: left; font-size: 15px; }
+.feuille .choix:active { background: #333; }
 .reglages { padding: 0 20px; }
+.reglages h2 { margin: 4px 0 8px !important; color: var(--texte) !important; font-size: 18px !important; }
 .reglages label { display: block; font-weight: 600; margin: 18px 0 6px; }
 .reglages p { color: var(--gris); font-size: 13px; margin: 6px 0; }
 .reglages input, .reglages textarea {
@@ -172,15 +214,12 @@ svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
 .reglages .interrupteur input { width: auto; transform: scale(1.3); accent-color: var(--teal); }
 .reglages .erreurs { color: #f0b6a0; font-size: 13px; }
 .reglages .version { color: var(--gris); font-size: 12px; text-align: center; margin-top: 24px; }
-.reglages a:not(.bouton) { color: var(--teal); }  /* les liens-boutons gardent leur couleur */
+.reglages a:not(.bouton) { color: var(--teal); }
 
 /* ---------- Toast ---------- */
 .toast {
-  position: fixed; left: 50%; bottom: calc(84px + var(--bas)); transform: translateX(-50%); z-index: 40;
-  background: var(--texte); color: var(--fond); padding: 10px 18px; border-radius: 99px;
-  font-size: 14px; font-weight: 600; max-width: calc(100% - 32px); text-align: center;
+  position: fixed; left: 50%; bottom: calc(var(--haut-onglets) + 16px + var(--bas)); transform: translateX(-50%); z-index: 40;
+  background: #f1f1f1; color: #0f0f0f; padding: 10px 16px; border-radius: 8px;
+  font-size: 14px; max-width: calc(100% - 32px); text-align: center;
 }
-
-/* Squelettes de chargement */
-.charge .vignette { animation: pulse 1.2s infinite alternate; }
-@keyframes pulse { to { opacity: .5; } }
+body.avec-mini .toast { bottom: calc(var(--haut-onglets) + 80px + var(--bas)); }

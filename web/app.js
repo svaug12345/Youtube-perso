@@ -2,11 +2,14 @@
 // Mes Chaînes — appli web
 // Tout se passe dans le navigateur (Brave) : pas de serveur à nous.
 //  - feed.json  : préparé toutes les heures par le robot GitHub (scripts/build-feed.mjs)
-//  - localStorage : ce qui est propre à ce téléphone (vidéos vues, Plus tard, clé API, réglages)
-//  - API YouTube : seulement pour les recherches de l'onglet Découvrir, si une clé est réglée
+//  - localStorage : ce qui est propre à ce téléphone (vues, reprise, Plus tard, clé API, réglages)
+//  - API YouTube : seulement pour les recherches (Découvrir, loupe), si une clé est réglée
+//
+// Nouveautés v2.1.0 (« façon YouTube ») : durée sur les miniatures, barre rouge de progression,
+// mini-lecteur en bas de l'écran, reprise là où on s'était arrêté, recherche, tirer pour rafraîchir.
 // =============================================================================================
 
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const DEPOT = "https://github.com/svaug12345/Youtube-perso";
 const EDITER_CHAINES = `${DEPOT}/edit/main/channels.json`;   // ouvre l'éditeur GitHub de la liste
 const PAR_PAGE = 40;                                          // vidéos affichées avant « Voir plus »
@@ -33,7 +36,8 @@ const etat = {
   filtre: "Tout",                                  // catégorie choisie dans le Fil, ou "ch:UC…" pour une chaîne
   sourceShorts: "miennes",                         // « miennes » ou « decouverte »
   limite: PAR_PAGE,
-  vues: new Set(memoire.lire("vues", [])),         // identifiants des vidéos déjà ouvertes
+  vues: new Set(memoire.lire("vues", [])),         // vidéos regardées jusqu'au bout (ou marquées vues)
+  positions: memoire.lire("positions", {}),        // reprise : id → { t: secondes, d: durée }
   plusTard: memoire.lire("plusTard", []),          // vidéos complètes (pour les afficher sans feed.json)
   masquerVues: memoire.lire("masquerVues", false),
   cle: memoire.lire("cle", ""),                    // clé API YouTube (facultative)
@@ -41,6 +45,8 @@ const etat = {
   bloquees: new Set(memoire.lire("bloquees", [])), // chaînes refusées (👎) dans Découvrir
   recherches: null,                                // résultats de recherche Découvrir (vidéos)
   recherchesShorts: null,                          // idem pour les Shorts
+  recherche: null,                                 // texte tapé dans la loupe (null = pas de recherche)
+  rechercheYT: null,                               // résultats YouTube de la loupe
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -67,11 +73,26 @@ function ilYa(iso) {
 const nf = new Intl.NumberFormat("fr", { notation: "compact", maximumFractionDigits: 1 });
 const vues = (n) => (n ? `${nf.format(n)} vues` : "");
 
+/** 754 → « 12:34 », 3723 → « 1:02:03 » */
+function formatDuree(s) {
+  if (!s) return "";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+  const deux = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${deux(m)}:${deux(sec)}` : `${m}:${deux(sec)}`;
+}
+
 /** Miniature YouTube. hqdefault est en 4:3 avec des bandes : object-fit: cover les coupe. */
 const miniature = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
 /** Nom et avatar de la chaîne d'une vidéo (du feed, ou fournis par la recherche API). */
 const chaineDe = (v) => etat.chaines.get(v.ch) ?? { titre: v.chTitre ?? "", avatar: null, categorie: null };
+
+/** Part regardée d'une vidéo (0 à 1), pour la barre rouge. */
+function avancement(v) {
+  if (etat.vues.has(v.id)) return 1;
+  const p = etat.positions[v.id];
+  return p && p.d ? Math.min(1, p.t / p.d) : 0;
+}
 
 function toast(texte) {
   const t = $("#toast");
@@ -92,6 +113,9 @@ const ICONES = {
   pouceBas: '<svg viewBox="0 0 24 24"><path d="M22 3h-4v12h4zM2 14a2 2 0 0 0 2 2h6.3l-1 4.6v.3c0 .4.2.8.4 1l1.1 1.1 5.6-5.6A2 2 0 0 0 17 16V5a2 2 0 0 0-2-2H6a2 2 0 0 0-1.8 1.2l-3 7.1L1 12z"/></svg>',
   haut: '<svg viewBox="0 0 24 24"><path d="m12 8-6 6 1.4 1.4 4.6-4.6 4.6 4.6L18 14z"/></svg>',
   bas: '<svg viewBox="0 0 24 24"><path d="m12 16 6-6-1.4-1.4-4.6 4.6-4.6-4.6L6 10z"/></svg>',
+  lecture: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+  loupe: '<svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>',
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -105,7 +129,7 @@ async function charger() {
     etat.donnees = await r.json();
   } catch {
     // Pas de réseau : le « service worker » (sw.js) a peut-être gardé une copie.
-    try { etat.donnees = await (await fetch("feed.json")).json(); } catch { etat.donnees = null; }
+    try { etat.donnees = await (await fetch("feed.json")).json(); } catch { etat.donnees = etat.donnees ?? null; }
   }
   etat.chaines = new Map((etat.donnees?.chaines ?? []).map((c) => [c.id, c]));
   const maj = etat.donnees?.genere;
@@ -118,13 +142,14 @@ async function charger() {
 // ---------------------------------------------------------------------------------------------
 function carteVideo(v, { pouces = false } = {}) {
   const c = chaineDe(v);
-  const vue = etat.vues.has(v.id);
+  const part = avancement(v);
   const infos = [c.titre, vues(v.vues), v.date && ilYa(v.date)].filter(Boolean).join(" · ");
   return `
-    <article class="video ${vue ? "vue" : ""}" data-id="${esc(v.id)}">
+    <article class="video" data-id="${esc(v.id)}">
       <button class="vignette" data-action="lire" aria-label="Lire ${esc(v.titre)}">
         <img loading="lazy" src="${miniature(v.id)}" alt="">
-        ${vue ? '<span class="badge">VU</span>' : ""}
+        ${v.duree ? `<span class="duree">${formatDuree(v.duree)}</span>` : ""}
+        ${part > 0 ? `<span class="progression"><i style="width:${Math.max(4, part * 100)}%"></i></span>` : ""}
       </button>
       <div class="ligne">
         ${c.avatar ? `<img class="avatar" loading="lazy" src="${esc(c.avatar)}" alt="">` : '<span class="avatar"></span>'}
@@ -142,9 +167,8 @@ function carteVideo(v, { pouces = false } = {}) {
 }
 
 function carteShort(v) {
-  const vue = etat.vues.has(v.id);
   return `
-    <button class="short ${vue ? "vue" : ""}" data-id="${esc(v.id)}" data-action="lire">
+    <button class="short" data-id="${esc(v.id)}" data-action="lire">
       <img loading="lazy" src="${miniature(v.id)}" alt="">
       <span class="legende">${esc(v.titre)}<small>${esc(chaineDe(v).titre)}</small></span>
     </button>`;
@@ -154,18 +178,16 @@ function carteShort(v) {
 const voirPlus = (total) => total > etat.limite
   ? `<div style="text-align:center"><button class="bouton secondaire" data-action="voir-plus">Voir plus (${total - etat.limite})</button></div>` : "";
 
-// Toutes les listes affichées sont gardées ici pour retrouver une vidéo à partir de son identifiant.
+// La liste affichée est gardée ici pour retrouver une vidéo à partir de son identifiant.
 let listeAffichee = [];
 
 // ---------------------------------------------------------------------------------------------
-// Les quatre onglets
+// Les quatre onglets (+ l'écran de recherche)
 // ---------------------------------------------------------------------------------------------
-const TITRES = { fil: "Mon fil", decouvrir: "Découvrir", shorts: "Shorts", plustard: "Plus tard" };
-
 function afficher() {
-  document.querySelectorAll("#onglets button").forEach((b) => b.classList.toggle("actif", b.dataset.onglet === etat.onglet));
-  $("#titre").textContent = TITRES[etat.onglet];
+  document.querySelectorAll("#onglets button").forEach((b) => b.classList.toggle("actif", b.dataset.onglet === etat.onglet && etat.recherche === null));
   $("#filtres").innerHTML = "";
+  if (etat.recherche !== null) return afficherRecherche();
   if (!etat.donnees && etat.onglet !== "plustard") {
     contenu.innerHTML = `<div class="vide"><strong>Pas encore de vidéos</strong>
       Le robot GitHub n'a pas encore préparé ton fil, ou tu n'as pas de réseau.
@@ -175,18 +197,18 @@ function afficher() {
   ({ fil: afficherFil, decouvrir: afficherDecouvrir, shorts: afficherShorts, plustard: afficherPlusTard })[etat.onglet]();
 }
 
-// ----- Fil : les vidéos de mes chaînes, sans Shorts -----
+// ----- Accueil : les vidéos de mes chaînes, sans Shorts -----
 function afficherFil() {
   const tout = etat.donnees.videos;
   const categories = [...new Set(etat.donnees.chaines.filter((c) => !c.observation).map((c) => c.categorie))].sort();
 
-  // Pastilles : Tout, chaque catégorie, (la chaîne choisie), et l'interrupteur « non vues »
+  // Pastilles : Tout, chaque catégorie, (la chaîne choisie), et l'interrupteur « Non vues »
   let pastilles = ["Tout", ...categories].map((cat) =>
     `<button class="pastille ${etat.filtre === cat ? "actif" : ""}" data-filtre="${esc(cat)}">${esc(cat)}</button>`).join("");
   if (etat.filtre.startsWith("ch:")) {
     pastilles = `<button class="pastille actif" data-filtre="Tout">✕ ${esc(chaineDe({ ch: etat.filtre.slice(3) }).titre)}</button>` + pastilles;
   }
-  pastilles += `<button class="pastille discret ${etat.masquerVues ? "actif" : ""}" data-action="basculer-vues">Non vues</button>`;
+  pastilles += `<button class="pastille ${etat.masquerVues ? "actif" : ""}" data-action="basculer-vues">Non vues</button>`;
   $("#filtres").innerHTML = pastilles;
 
   let liste = tout.filter((v) => {
@@ -208,12 +230,12 @@ function afficherFil() {
 
 // ----- Découvrir : chaînes en observation + recherches sur mes thèmes -----
 function themes() {
-  return (etat.themes ?? etat.donnees.themes ?? []).map((t) => t.trim()).filter(Boolean);
+  return (etat.themes ?? etat.donnees?.themes ?? []).map((t) => t.trim()).filter(Boolean);
 }
 
 /** Les vidéos proposées ne doivent venir ni de mes chaînes (déjà dans le fil), ni de chaînes refusées. */
 function filtrerDecouverte(liste) {
-  const suivies = new Set(etat.donnees.chaines.filter((c) => !c.observation).map((c) => c.id));
+  const suivies = new Set((etat.donnees?.chaines ?? []).filter((c) => !c.observation).map((c) => c.id));
   const dejaVu = new Set();
   return liste.filter((v) => {
     if (suivies.has(v.ch) || etat.bloquees.has(v.ch) || dejaVu.has(v.id)) return false;
@@ -237,7 +259,7 @@ function afficherDecouvrir() {
   html += `<div class="section"><h2>Sur tes thèmes</h2><span>${esc(themes().join(" · "))}</span></div>`;
   if (!etat.cle) {
     html += `<div class="encart"><strong>Ajoute une clé API YouTube</strong> pour voir ici des vidéos récentes
-      sur tes thèmes (photo, ESP32…), venues de chaînes que tu ne connais pas encore.
+      sur tes thèmes, venues de chaînes que tu ne connais pas encore.
       <br><button class="bouton" data-action="reglages">Régler la clé</button></div>`;
   } else if (etat.recherches === null) {
     html += `<div class="vide">Recherche en cours…</div>`;
@@ -289,34 +311,67 @@ function afficherShorts() {
     : `<div class="vide"><strong>Aucun Short</strong>Tes chaînes n'en ont pas publié récemment.</div>`;
 }
 
-// ----- Plus tard -----
+// ----- Plus tard (+ « Reprendre » : les vidéos commencées) -----
 function afficherPlusTard() {
-  listeAffichee = etat.plusTard;
-  contenu.innerHTML = etat.plusTard.length
+  // Vidéos commencées mais pas finies, retrouvées dans le fil ou dans Plus tard
+  const connues = new Map([...(etat.donnees?.videos ?? []), ...(etat.donnees?.decouverte ?? []), ...etat.plusTard].map((v) => [v.id, v]));
+  const enCours = Object.keys(etat.positions).map((id) => connues.get(id)).filter((v) => v && !etat.vues.has(v.id));
+  let html = "";
+  if (enCours.length) {
+    html += `<div class="section"><h2>Reprendre</h2></div><div class="grille">${enCours.map((v) => carteVideo(v)).join("")}</div>`;
+  }
+  html += `<div class="section"><h2>À regarder plus tard</h2></div>`;
+  html += etat.plusTard.length
     ? `<div class="grille">${etat.plusTard.map((v) => carteVideo(v)).join("")}</div>`
-    : `<div class="vide"><strong>Rien à voir plus tard</strong>Touche ⋮ sur une vidéo puis « À regarder plus tard ».</div>`;
+    : `<div class="vide">Touche ⋮ sur une vidéo puis « À regarder plus tard ».</div>`;
+  listeAffichee = [...enCours, ...etat.plusTard];
+  contenu.innerHTML = html;
+}
+
+// ----- Recherche (loupe) : d'abord dans mes vidéos, puis sur YouTube si une clé est réglée -----
+function afficherRecherche() {
+  const q = etat.recherche.trim().toLowerCase();
+  if (!q) { contenu.innerHTML = `<div class="vide">Tape un mot : titre de vidéo ou nom de chaîne.</div>`; listeAffichee = []; return; }
+  const toutes = new Map();
+  for (const v of [...(etat.donnees?.videos ?? []), ...(etat.donnees?.decouverte ?? []), ...etat.plusTard]) toutes.set(v.id, v);
+  const mots = q.split(/\s+/);
+  const trouvees = [...toutes.values()].filter((v) => {
+    const texte = `${v.titre} ${chaineDe(v).titre}`.toLowerCase();
+    return mots.every((m) => texte.includes(m));
+  });
+  let html = `<div class="section"><h2>Dans mes vidéos</h2><span>${trouvees.length} résultat(s)</span></div>`;
+  html += trouvees.length ? `<div class="grille">${trouvees.slice(0, 30).map((v) => carteVideo(v)).join("")}</div>` : `<div class="vide">Rien dans ton fil.</div>`;
+  html += `<div class="section"><h2>Sur YouTube</h2></div>`;
+  const yt = etat.rechercheYT?.q === q ? etat.rechercheYT : null;
+  if (!etat.cle) html += `<div class="encart">Avec une clé API YouTube (réglages), tu pourras aussi chercher sur tout YouTube.</div>`;
+  else if (!yt) html += `<div style="text-align:center"><button class="bouton" data-action="chercher-yt">${ICONES.loupe} Chercher « ${esc(etat.recherche)} » sur YouTube</button></div>`;
+  else if (yt.erreur) html += `<div class="encart">${esc(yt.erreur)}</div>`;
+  else if (yt.enCours) html += `<div class="vide">Recherche en cours…</div>`;
+  else html += `<div class="grille">${yt.videos.map((v) => carteVideo(v)).join("")}</div>`;
+  listeAffichee = [...trouvees, ...(yt?.videos ?? [])];
+  contenu.innerHTML = html;
 }
 
 // ---------------------------------------------------------------------------------------------
-// Recherches avec l'API YouTube (onglet Découvrir et Shorts « Découverte »)
+// Recherches avec l'API YouTube
 // Chaque recherche coûte 100 « unités » sur un quota gratuit de 10 000 par jour.
 // On garde donc les résultats 12 h en mémoire pour ne pas refaire les mêmes recherches.
 // ---------------------------------------------------------------------------------------------
 const DOUZE_HEURES = 12 * 3600 * 1000;
 
-async function rechercher(theme, type) {
-  const cleCache = `rech.${type}.${theme}`;
+async function rechercherAPI(q, type) {
+  const cleCache = `rech.${type}.${q}`;
   const enCache = memoire.lire(cleCache, null);
   if (enCache && Date.now() - enCache.t < DOUZE_HEURES) return enCache.videos;
 
-  const depuis = new Date(Date.now() - 30 * 86400000).toISOString();   // vidéos du dernier mois
-  const p = new URLSearchParams({
-    part: "snippet", type: "video", maxResults: "15", key: etat.cle,
-    q: type === "short" ? `${theme} #shorts` : theme,
-    // short = moins de 4 min ; medium = 4 à 20 min (donc pas de Shorts dans Découvrir)
-    videoDuration: type === "short" ? "short" : "medium",
-    publishedAfter: depuis, relevanceLanguage: "fr", regionCode: "FR",
-  });
+  const p = new URLSearchParams({ part: "snippet", type: "video", maxResults: "15", key: etat.cle,
+    relevanceLanguage: "fr", regionCode: "FR" });
+  if (type === "short") { p.set("q", `${q} #shorts`); p.set("videoDuration", "short"); }
+  else if (type === "video") {
+    p.set("q", q);
+    p.set("videoDuration", "medium");                                  // 4 à 20 min : pas de Shorts
+    p.set("publishedAfter", new Date(Date.now() - 30 * 86400000).toISOString());   // dernier mois
+  } else p.set("q", q);                                                // « libre » : la loupe
   const r = await fetch(`https://www.googleapis.com/youtube/v3/search?${p}`);
   const json = await r.json();
   if (!r.ok) {
@@ -328,7 +383,7 @@ async function rechercher(theme, type) {
   const videos = json.items.map((it) => ({
     id: it.id.videoId, titre: decodeHtml(it.snippet.title), date: it.snippet.publishedAt,
     ch: it.snippet.channelId, chTitre: decodeHtml(it.snippet.channelTitle),
-    desc: decodeHtml(it.snippet.description), theme,
+    desc: decodeHtml(it.snippet.description),
   }));
   memoire.ecrire(cleCache, { t: Date.now(), videos });
   return videos;
@@ -343,7 +398,7 @@ async function lancerRecherches(type) {
   rechercheEnCours[type] = true;
   const cible = type === "short" ? "recherchesShorts" : "recherches";
   try {
-    const resultats = await Promise.all(themes().map((t) => rechercher(t, type)));
+    const resultats = await Promise.all(themes().map((t) => rechercherAPI(t, type)));
     // On entrelace les thèmes (1er de chaque thème, puis 2e…) pour varier.
     const melange = [];
     for (let i = 0; i < 15; i++) for (const r of resultats) if (r[i]) melange.push(r[i]);
@@ -355,66 +410,195 @@ async function lancerRecherches(type) {
   afficher();
 }
 
+async function chercherSurYouTube() {
+  const q = etat.recherche.trim().toLowerCase();
+  etat.rechercheYT = { q, enCours: true, videos: [] };
+  afficher();
+  try { etat.rechercheYT = { q, videos: await rechercherAPI(q, "libre") }; }
+  catch (e) { etat.rechercheYT = { q, erreur: e.message, videos: [] }; }
+  if (etat.recherche !== null) afficher();
+}
+
+function ouvrirRecherche() {
+  $("#entete").hidden = true;
+  $("#barre-recherche").hidden = false;
+  etat.recherche = "";
+  history.pushState({ recherche: true }, "");
+  afficher();
+  $("#champ-recherche").value = "";
+  $("#champ-recherche").focus();
+}
+function fermerRecherche() {
+  $("#entete").hidden = false;
+  $("#barre-recherche").hidden = true;
+  etat.recherche = null;
+  afficher();
+}
+let minuteurFrappe;
+$("#champ-recherche").addEventListener("input", (e) => {
+  clearTimeout(minuteurFrappe);
+  minuteurFrappe = setTimeout(() => { etat.recherche = e.target.value; afficher(); }, 200);  // on attend la fin de la frappe
+});
+$("#champ-recherche").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { etat.recherche = e.target.value; e.target.blur(); if (etat.cle) chercherSurYouTube(); else afficher(); }
+});
+
 // ---------------------------------------------------------------------------------------------
-// Lecteur intégré : la vidéo se lit DANS l'appli (lecteur YouTube « nocookie »).
-// Comme l'appli tourne dans Brave, les boucliers de Brave s'appliquent aussi au lecteur.
+// Lecteur : on utilise l'« API iframe » de YouTube, qui permet de piloter le lecteur depuis
+// notre code (pause, position…). C'est ce qui rend possibles la reprise et le mini-lecteur.
+// Le lecteur vient de youtube-nocookie.com, et comme l'appli tourne dans Brave, les boucliers
+// de Brave s'y appliquent aussi.
 // ---------------------------------------------------------------------------------------------
 let lecture = { liste: [], index: 0 };
+let joueur = null;              // l'objet « YT.Player »
+let modeLecteur = "ferme";      // « ferme », « plein » ou « reduit »
+
+/** Charge une seule fois le script de l'API YouTube. Renvoie une promesse. */
+let promesseAPI = null;
+function chargerAPI() {
+  promesseAPI ??= new Promise((ok, ko) => {
+    window.onYouTubeIframeAPIReady = () => ok(window.YT);
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    s.onerror = () => { promesseAPI = null; ko(new Error("API YouTube indisponible")); };
+    document.head.appendChild(s);
+    setTimeout(() => ko(new Error("API YouTube trop lente")), 8000);
+  });
+  return promesseAPI;
+}
 
 function lire(v, liste = [v]) {
   lecture = { liste, index: Math.max(0, liste.findIndex((x) => x.id === v.id)) };
-  history.pushState({ lecteur: true }, "");        // le bouton Retour d'Android fermera le lecteur
-  montrerLecture();
+  if (modeLecteur !== "plein") history.pushState({ lecteur: true }, "");   // Retour d'Android = réduire
+  passerEn("plein");
+  demarrer();
 }
 
-function montrerLecture() {
+/** Lance la vidéo courante, en reprenant là où on s'était arrêté. */
+async function demarrer() {
   const v = lecture.liste[lecture.index];
-  const estShort = etat.onglet === "shorts";
-  marquerVue(v.id, true);
+  const depart = Math.floor(etat.positions[v.id]?.t ?? 0);
+  afficherInfos(v);
+  try {
+    const YT = await chargerAPI();
+    if (joueur?.loadVideoById) { joueur.loadVideoById({ videoId: v.id, startSeconds: depart }); return; }
+    $("#lecteur-cadre").innerHTML = '<div id="yt"></div>';
+    joueur = new YT.Player("yt", {
+      host: "https://www.youtube-nocookie.com",
+      videoId: v.id,
+      playerVars: { autoplay: 1, start: depart, rel: 0, playsinline: 1, modestbranding: 1 },
+      events: { onStateChange: majBoutonLecture },
+    });
+  } catch {
+    // Plan B (API bloquée ou hors ligne) : simple lecteur intégré, sans reprise ni mini-lecteur pilotable.
+    joueur = null;
+    const p = new URLSearchParams({ autoplay: "1", rel: "0", playsinline: "1", start: String(depart) });
+    $("#lecteur-cadre").innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.id)}?${p}"
+      allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+      referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+  }
+}
 
-  const p = new URLSearchParams({ autoplay: "1", rel: "0", playsinline: "1", modestbranding: "1" });
-  $("#lecteur").classList.toggle("vertical", estShort);
-  $("#lecteur-cadre").innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.id)}?${p}"
-    allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
-    referrerpolicy="strict-origin-when-cross-origin" title="${esc(v.titre)}"></iframe>`;
-
+/** Titre, chaîne, boutons et description sous la vidéo (et dans le mini-lecteur). */
+function afficherInfos(v) {
   const c = chaineDe(v);
+  const estShort = etat.onglet === "shorts" && etat.recherche === null;
   const dansPlusTard = etat.plusTard.some((x) => x.id === v.id);
+  $("#lecteur").classList.toggle("vertical", estShort);
+  $("#mini-titre").textContent = v.titre;
+  $("#mini-chaine").textContent = c.titre;
   $("#lecteur-infos").innerHTML = `
     <h2>${esc(v.titre)}</h2>
-    <div class="meta">${esc([c.titre, vues(v.vues), v.date && ilYa(v.date)].filter(Boolean).join(" · "))}</div>
+    <div class="meta">${esc([vues(v.vues), v.date && ilYa(v.date)].filter(Boolean).join(" · "))}</div>
+    <div class="chaine-ligne">${c.avatar ? `<img class="avatar" src="${esc(c.avatar)}" alt="">` : '<span class="avatar"></span>'}${esc(c.titre)}</div>
     <div class="actions">
       ${estShort ? `<button class="bouton secondaire" data-action="precedent">${ICONES.haut} Précédent</button>
-                    <button class="bouton" data-action="suivant">${ICONES.bas} Suivant</button>` : ""}
-      <button class="bouton secondaire" data-action="plus-tard">${ICONES.horloge} ${dansPlusTard ? "Retirer de Plus tard" : "Plus tard"}</button>
-      <a class="bouton secondaire" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">${ICONES.externe} Sur YouTube</a>
+                    <button class="bouton secondaire" data-action="suivant">${ICONES.bas} Suivant</button>` : ""}
+      <button class="bouton secondaire" data-action="plus-tard">${ICONES.horloge} ${dansPlusTard ? "Retirer" : "Plus tard"}</button>
+      <button class="bouton secondaire" data-action="partager">${ICONES.partager} Partager</button>
+      <a class="bouton secondaire" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">${ICONES.externe} YouTube</a>
     </div>
     ${!estShort && v.desc ? `<div class="desc">${esc(v.desc)}</div>` : ""}`;
-  $("#lecteur").hidden = false;
-  document.body.style.overflow = "hidden";
 }
 
-function fermerLecteur() {
-  $("#lecteur").hidden = true;
-  $("#lecteur-cadre").innerHTML = "";               // retirer l'iframe arrête le son
-  document.body.style.overflow = "";
-  afficher();                                       // pour afficher le badge « VU »
+/** Bascule entre plein écran, mini-lecteur et fermé. */
+function passerEn(mode) {
+  modeLecteur = mode;
+  const l = $("#lecteur");
+  l.hidden = mode === "ferme";
+  l.classList.toggle("reduit", mode === "reduit");
+  document.body.style.overflow = mode === "plein" ? "hidden" : "";
+  document.body.classList.toggle("avec-mini", mode === "reduit");
+  if (mode === "ferme") {
+    enregistrerPosition();
+    try { joueur?.destroy?.(); } catch {}
+    joueur = null;
+    $("#lecteur-cadre").innerHTML = "";
+  }
+  if (mode === "reduit") majBoutonLecture();
+  if (mode !== "plein") afficher();            // pour mettre à jour les barres rouges
 }
 
-// Shorts : glisser vers le haut / le bas sur les infos passe au suivant / précédent
+function majBoutonLecture() {
+  // 1 = en lecture ; sans API (plan B) on affiche « pause » par défaut
+  const enLecture = joueur?.getPlayerState ? joueur.getPlayerState() === 1 : true;
+  $("#mini-lecture").innerHTML = enLecture ? ICONES.pause : ICONES.lecture;
+  // Fin de la vidéo (état 0) : marquée vue ; pour les Shorts, on enchaîne sur le suivant.
+  if (joueur?.getPlayerState?.() === 0) {
+    const v = lecture.liste[lecture.index];
+    marquerVue(v.id, true);
+    if (etat.onglet === "shorts" && lecture.index < lecture.liste.length - 1) changerShort(1);
+  }
+}
+
+/** Toutes les 5 s : on note où on en est (pour reprendre plus tard), et on avance la mini-barre. */
+function enregistrerPosition() {
+  if (!joueur?.getCurrentTime) return;
+  const v = lecture.liste[lecture.index];
+  const t = joueur.getCurrentTime(), d = joueur.getDuration();
+  if (!v || !d) return;
+  $("#mini-barre").style.width = `${(t / d) * 100}%`;
+  if (d - t < 20) {                                  // moins de 20 s de la fin : vue en entier
+    delete etat.positions[v.id];
+    marquerVue(v.id, true);
+  } else if (t > 10) {
+    etat.positions[v.id] = { t: Math.floor(t), d: Math.floor(d) };
+    etat.vues.delete(v.id);
+  }
+  // On garde les 100 dernières positions seulement.
+  const ids = Object.keys(etat.positions);
+  if (ids.length > 100) for (const id of ids.slice(0, ids.length - 100)) delete etat.positions[id];
+  memoire.ecrire("positions", etat.positions);
+}
+setInterval(enregistrerPosition, 5000);
+addEventListener("pagehide", enregistrerPosition);     // l'appli passe en arrière-plan
+
+// Boutons du lecteur et du mini-lecteur
+$("#lecteur-reduire").addEventListener("click", () => history.back());   // = bouton Retour
+$("#mini-agrandir").addEventListener("click", () => { history.pushState({ lecteur: true }, ""); passerEn("plein"); });
+$("#mini-fermer").addEventListener("click", () => passerEn("ferme"));
+$("#mini-lecture").addEventListener("click", () => {
+  if (!joueur?.getPlayerState) return;
+  joueur.getPlayerState() === 1 ? joueur.pauseVideo() : joueur.playVideo();
+  setTimeout(majBoutonLecture, 200);
+});
+
+// Glisser vers le bas sur le lecteur plein écran = le réduire ; Shorts : haut/bas = suivant/précédent
 let departY = null;
 $("#lecteur").addEventListener("touchstart", (e) => (departY = e.touches[0].clientY), { passive: true });
 $("#lecteur").addEventListener("touchend", (e) => {
-  if (departY === null || etat.onglet !== "shorts") return;
+  if (departY === null || modeLecteur !== "plein") return;
   const dy = e.changedTouches[0].clientY - departY;
-  if (Math.abs(dy) > 70) changerShort(dy < 0 ? 1 : -1);
   departY = null;
+  if (etat.onglet === "shorts" && Math.abs(dy) > 70) return changerShort(dy < 0 ? 1 : -1);
+  if (dy > 120 && $("#lecteur").scrollTop === 0) history.back();
 });
 function changerShort(sens) {
   const i = lecture.index + sens;
   if (i < 0 || i >= lecture.liste.length) return toast(sens > 0 ? "C'était le dernier" : "C'est le premier");
+  enregistrerPosition();
   lecture.index = i;
-  montrerLecture();
+  demarrer();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -422,8 +606,10 @@ function changerShort(sens) {
 // ---------------------------------------------------------------------------------------------
 function marquerVue(id, vue) {
   vue ? etat.vues.add(id) : etat.vues.delete(id);
+  if (vue) delete etat.positions[id];
   // On ne garde que les 3000 dernières pour ne pas remplir le téléphone.
   memoire.ecrire("vues", [...etat.vues].slice(-3000));
+  memoire.ecrire("positions", etat.positions);
 }
 
 function basculerPlusTard(v) {
@@ -435,6 +621,12 @@ function basculerPlusTard(v) {
     toast("Ajouté à Plus tard");
   }
   memoire.ecrire("plusTard", etat.plusTard);
+}
+
+async function partager(v) {
+  const url = `https://youtu.be/${v.id}`;
+  try { await navigator.share({ title: v.titre, url }); }
+  catch { try { await navigator.clipboard.writeText(url); toast("Lien copié"); } catch {} }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -465,8 +657,8 @@ function menuVideo(v) {
 function reglages() {
   const erreurs = etat.donnees?.erreurs ?? [];
   ouvrirFeuille(`
-    <h2>Réglages</h2>
     <div class="reglages">
+      <h2>Réglages</h2>
       <label>Mes chaînes</label>
       <p>La liste est dans le fichier <b>channels.json</b> du dépôt GitHub. Après une modification, le fil se met à jour en 1 à 2 minutes.</p>
       <a class="bouton" href="${EDITER_CHAINES}" target="_blank" rel="noopener">Modifier mes chaînes</a>
@@ -474,7 +666,7 @@ function reglages() {
 
       <div class="interrupteur">Masquer les vidéos vues <input type="checkbox" id="r-vues" ${etat.masquerVues ? "checked" : ""}></div>
 
-      <label for="r-cle">Clé API YouTube (pour Découvrir)</label>
+      <label for="r-cle">Clé API YouTube (Découvrir et recherche)</label>
       <input id="r-cle" type="password" autocomplete="off" placeholder="AIza…" value="${esc(etat.cle)}">
       <p>Gardée seulement sur ce téléphone. À créer sur console.cloud.google.com (API « YouTube Data API v3 »),
          et à limiter au site baiji.fr pour qu'elle ne serve à personne d'autre.</p>
@@ -529,6 +721,7 @@ document.addEventListener("click", async (e) => {
   const v = carte && trouver(carte.dataset.id);
 
   if (el.dataset.onglet) {
+    if (etat.recherche !== null) { history.back(); }
     etat.onglet = el.dataset.onglet; etat.limite = PAR_PAGE;
     memoire.ecrire("onglet", etat.onglet);
     afficher(); scrollTo(0, 0); return;
@@ -543,11 +736,7 @@ document.addEventListener("click", async (e) => {
     if (m === "vue") marquerVue(w.id, !etat.vues.has(w.id));
     if (m === "chaine") { etat.onglet = "fil"; etat.filtre = "ch:" + w.ch; scrollTo(0, 0); }
     if (m === "youtube") window.open(`https://www.youtube.com/watch?v=${w.id}`, "_blank", "noopener");
-    if (m === "partager") {
-      const url = `https://youtu.be/${w.id}`;
-      try { await navigator.share({ title: w.titre, url }); }
-      catch { try { await navigator.clipboard.writeText(url); toast("Lien copié"); } catch {} }
-    }
+    if (m === "partager") partager(w);
     setTimeout(afficher, 50);
     return;
   }
@@ -562,23 +751,54 @@ document.addEventListener("click", async (e) => {
     case "recharger": charger(); break;
     case "reglages": reglages(); break;
     case "enregistrer-reglages": enregistrerReglages(); break;
+    case "chercher-yt": chercherSurYouTube(); break;
     case "tout-vu":
       (etat.donnees?.videos ?? []).forEach((x) => etat.vues.add(x.id));
       marquerVue("", false); history.back(); toast("Tout est marqué comme vu"); afficher(); break;
-    case "plus-tard": basculerPlusTard(lecture.liste[lecture.index]); montrerLecture(); break;
+    case "plus-tard": basculerPlusTard(lecture.liste[lecture.index]); afficherInfos(lecture.liste[lecture.index]); break;
+    case "partager": partager(lecture.liste[lecture.index]); break;
     case "suivant": changerShort(1); break;
     case "precedent": changerShort(-1); break;
   }
 });
 
 $("#btn-reglages").addEventListener("click", reglages);
-$("#lecteur-fermer").addEventListener("click", () => history.back());
+$("#btn-recherche").addEventListener("click", ouvrirRecherche);
+$("#recherche-retour").addEventListener("click", () => history.back());
 $("#voile").addEventListener("click", () => history.back());
 
-// Bouton Retour d'Android (ou du navigateur) : ferme d'abord le lecteur ou la feuille ouverte.
+// Bouton Retour d'Android (ou du navigateur) : ferme d'abord ce qui est ouvert, dans l'ordre.
 addEventListener("popstate", () => {
   if (!$("#feuille").hidden) return fermerFeuille();
-  if (!$("#lecteur").hidden) return fermerLecteur();
+  if (modeLecteur === "plein") return passerEn("reduit");      // comme YouTube : la vidéo continue en bas
+  if (etat.recherche !== null) return fermerRecherche();
+});
+
+// ---------------------------------------------------------------------------------------------
+// « Tirer pour rafraîchir » : en haut de la liste, tirer vers le bas recharge le fil.
+// ---------------------------------------------------------------------------------------------
+const roue = $("#rafraichir");
+let tirage = null;
+addEventListener("touchstart", (e) => {
+  if (scrollY === 0 && modeLecteur !== "plein" && $("#feuille").hidden) tirage = e.touches[0].clientY;
+}, { passive: true });
+addEventListener("touchmove", (e) => {
+  if (tirage === null) return;
+  const dy = Math.max(0, e.touches[0].clientY - tirage);
+  roue.style.transform = `translateY(${Math.min(dy * 0.5, 70) - 50}px) rotate(${dy * 2}deg)`;
+}, { passive: true });
+addEventListener("touchend", async (e) => {
+  if (tirage === null) return;
+  const dy = e.changedTouches[0].clientY - tirage;
+  tirage = null;
+  if (dy > 110) {
+    roue.style.transform = "translateY(20px)";
+    roue.classList.add("tourne");
+    await charger();
+    toast("Fil à jour");
+  }
+  roue.classList.remove("tourne");
+  roue.style.transform = "";
 });
 
 // Quand on revient sur l'appli après un moment, on recharge le fil (le robot a pu passer).

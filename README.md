@@ -1,13 +1,15 @@
 # Mes Chaînes
 
-## 🌐 Version web (v2.0.0) — **baiji.fr/Youtube-perso/**
+## 🌐 Version web (v2.1.0) — **baiji.fr/Youtube-perso/**
 Une appli web installée depuis **Brave** : les vidéos se lisent directement dedans, avec le blocage des pubs de Brave.
 
 - **Fil** : les vidéos de mes chaînes, **sans Shorts**, par catégorie, badge « VU », filtre « Non vues »
 - **Découvrir** : des vidéos de chaînes « en observation » (change chaque jour) + des recherches sur mes thèmes
   (avec une clé API YouTube) ; 👍 pour suivre la chaîne, 👎 pour ne plus la voir
 - **Shorts** : ceux de mes chaînes, rangés à part, ou des Shorts de découverte ; glisser pour passer au suivant
-- **Plus tard** : ma liste à regarder plus tard
+- **Plus tard** : ma liste à regarder plus tard, et « Reprendre » les vidéos commencées
+- **Façon YouTube (v2.1)** : durée sur les miniatures, barre rouge de progression, mini-lecteur en bas
+  (bouton Retour = réduire), reprise là où on s'était arrêté, loupe de recherche, tirer pour rafraîchir
 
 ### Comment ça marche
 - `channels.json` : **ma liste de chaînes** (à modifier depuis l'appli GitHub), les chaînes en observation et les thèmes.

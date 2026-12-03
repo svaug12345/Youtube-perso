@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Mes Chaînes</title>
   <meta name="description" content="Mes chaînes YouTube, sans algorithme : mon fil, mes découvertes et les Shorts quand j'en ai envie.">
-  <meta name="theme-color" content="#0E1A1C">
+  <meta name="theme-color" content="#0f0f0f">
   <!-- Le « manifest » rend le site installable comme une appli (Brave → menu → Installer l'appli). -->
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -14,16 +14,33 @@
 </head>
 <body>
 
-  <!-- En-tête : nom de l'appli, heure de la dernière mise à jour, réglages -->
-  <header class="top">
-    <h1 id="titre">Mon fil</h1>
+  <!-- En-tête façon YouTube : logo à gauche, recherche et réglages à droite -->
+  <header class="top" id="entete">
+    <div class="logo">
+      <svg viewBox="0 0 28 20" class="logo-icone"><rect width="28" height="20" rx="5" fill="#3CC2B8"/><path d="M11 5.5v9l8-4.5z" fill="#062022"/></svg>
+      <span>Mes Chaînes</span>
+    </div>
     <span id="maj" class="maj"></span>
+    <button id="btn-recherche" class="icone" aria-label="Rechercher">
+      <svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>
+    </button>
     <button id="btn-reglages" class="icone" aria-label="Réglages">
       <svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
     </button>
   </header>
 
-  <!-- Barre de filtres (catégories, chaîne choisie…) : remplie par app.js selon l'onglet -->
+  <!-- Barre de recherche (remplace l'en-tête quand on touche la loupe) -->
+  <header class="top recherche" id="barre-recherche" hidden>
+    <button id="recherche-retour" class="icone" aria-label="Retour">
+      <svg viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>
+    </button>
+    <input id="champ-recherche" type="search" placeholder="Rechercher" autocomplete="off" enterkeyhint="search">
+  </header>
+
+  <!-- Indicateur « tirer pour rafraîchir » -->
+  <div id="rafraichir" class="rafraichir"><svg viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4z"/></svg></div>
+
+  <!-- Pastilles de filtres (catégories…), remplies par app.js -->
   <nav id="filtres" class="filtres"></nav>
 
   <!-- Le contenu de l'onglet actif -->
@@ -32,27 +49,38 @@
   <!-- Barre d'onglets en bas, à portée de pouce -->
   <nav class="onglets" id="onglets">
     <button data-onglet="fil" class="actif">
-      <svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg><span>Fil</span>
+      <svg viewBox="0 0 24 24"><path d="M4 21V10.1L12 3l8 7.1V21h-6v-6h-4v6z"/></svg><span>Accueil</span>
     </button>
     <button data-onglet="decouvrir">
       <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.5 6.5-2 5-5 2 2-5z"/></svg><span>Découvrir</span>
     </button>
     <button data-onglet="shorts">
-      <svg viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm2 6v8l6-4z"/></svg><span>Shorts</span>
+      <svg viewBox="0 0 24 24"><path d="M17.8 10.6 15.6 9.4l1.9-1c1.8-1 2.4-3.2 1.5-5S15.8.9 14 1.9L6 6.1c-1.4.8-2.2 2.3-2 3.8.1 1.4.9 2.7 2.2 3.4l2.2 1.2-1.9 1c-1.8 1-2.4 3.2-1.5 5s3.2 2.5 5 1.5l8-4.2c1.4-.8 2.2-2.3 2-3.8-.1-1.4-.9-2.7-2.2-3.4zM10 14.6V9.4l4.5 2.6z"/></svg><span>Shorts</span>
     </button>
     <button data-onglet="plustard">
       <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4 3.2 3.2-1.4 1.4L11 13.2V6h2z"/></svg><span>Plus tard</span>
     </button>
   </nav>
 
-  <!-- Lecteur vidéo plein écran (caché tant qu'on ne regarde rien) -->
+  <!-- Lecteur : plein écran, ou réduit en bas de l'écran (mini-lecteur) -->
   <section id="lecteur" class="lecteur" hidden>
     <div class="lecteur-haut">
-      <button id="lecteur-fermer" class="icone" aria-label="Fermer">
-        <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>
+      <button id="lecteur-reduire" class="icone" aria-label="Réduire">
+        <svg viewBox="0 0 24 24"><path d="m12 16-6-6 1.4-1.4 4.6 4.6 4.6-4.6L18 10z"/></svg>
       </button>
     </div>
-    <div id="lecteur-cadre" class="lecteur-cadre"></div>
+    <div class="lecteur-ligne">
+      <div id="lecteur-cadre" class="lecteur-cadre"></div>
+      <!-- Ce bandeau n'apparaît qu'en mini-lecteur -->
+      <div class="mini" id="mini">
+        <div class="mini-textes" id="mini-agrandir"><b id="mini-titre"></b><small id="mini-chaine"></small></div>
+        <button class="icone" id="mini-lecture" aria-label="Lecture / pause"></button>
+        <button class="icone" id="mini-fermer" aria-label="Fermer">
+          <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mini-progression"><i id="mini-barre"></i></div>
     <div id="lecteur-infos" class="lecteur-infos"></div>
   </section>
 
