@@ -9,9 +9,10 @@
 // mini-lecteur en bas de l'écran, reprise là où on s'était arrêté, recherche, tirer pour rafraîchir.
 // Nouveautés v2.2.0 : s'abonner / se désabonner depuis l'appli (via un jeton GitHub), vues et durées
 // partout (API YouTube), recherches Découvrir plus pertinentes, robot relancé depuis l'appli.
+// Nouveautés v2.3.0 : plein écran en paysage, le son continue quand on change d'appli, commentaires.
 // =============================================================================================
 
-const VERSION = "2.2.0";
+const VERSION = "2.3.0";
 const DEPOT = "https://github.com/svaug12345/Youtube-perso";
 const EDITER_CHAINES = `${DEPOT}/edit/main/channels.json`;   // ouvre l'éditeur GitHub de la liste
 const PAR_PAGE = 40;                                          // vidéos affichées avant « Voir plus »
@@ -115,6 +116,7 @@ const ICONES = {
   pouceHaut: '<svg viewBox="0 0 24 24"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3a1.5 1.5 0 0 0-.4-1L13.2 1 7.6 6.6A2 2 0 0 0 7 8v11a2 2 0 0 0 2 2h9a2 2 0 0 0 1.8-1.2l3-7.1.2-.7z"/></svg>',
   cloche: '<svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11a6 6 0 0 0-5-5.9V4a1 1 0 0 0-2 0v1.1A6 6 0 0 0 6 11v5l-2 2v1h16v-1z"/></svg>',
   moins: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm5 11H7v-2h10z"/></svg>',
+  pleinEcran: '<svg viewBox="0 0 24 24"><path d="M5 5h5v2H7v3H5zm9 0h5v5h-2V7h-3zM5 14h2v3h3v2H5zm12 0h2v5h-5v-2h3z"/></svg>',
   pouceBas: '<svg viewBox="0 0 24 24"><path d="M22 3h-4v12h4zM2 14a2 2 0 0 0 2 2h6.3l-1 4.6v.3c0 .4.2.8.4 1l1.1 1.1 5.6-5.6A2 2 0 0 0 17 16V5a2 2 0 0 0-2-2H6a2 2 0 0 0-1.8 1.2l-3 7.1L1 12z"/></svg>',
   haut: '<svg viewBox="0 0 24 24"><path d="m12 8-6 6 1.4 1.4 4.6-4.6 4.6 4.6L18 14z"/></svg>',
   bas: '<svg viewBox="0 0 24 24"><path d="m12 16 6-6-1.4-1.4-4.6 4.6-4.6-4.6L6 10z"/></svg>',
@@ -570,7 +572,7 @@ async function demarrer() {
       host: "https://www.youtube-nocookie.com",
       videoId: v.id,
       playerVars: { autoplay: 1, start: depart, rel: 0, playsinline: 1, modestbranding: 1 },
-      events: { onStateChange: majBoutonLecture },
+      events: { onStateChange: (e) => { majBoutonLecture(); relancerSiArriere(e.data); } },
     });
   } catch {
     // Plan B (API bloquée ou hors ligne) : simple lecteur intégré, sans reprise ni mini-lecteur pilotable.
@@ -599,9 +601,13 @@ function afficherInfos(v) {
                     <button class="bouton secondaire" data-action="suivant">${ICONES.bas} Suivant</button>` : ""}
       <button class="bouton secondaire" data-action="plus-tard">${ICONES.horloge} ${dansPlusTard ? "Retirer" : "Plus tard"}</button>
       <button class="bouton secondaire" data-action="partager">${ICONES.partager} Partager</button>
+      ${!estShort ? `<button class="bouton secondaire" data-action="plein-ecran">${ICONES.pleinEcran} Plein écran</button>` : ""}
       <a class="bouton secondaire" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">${ICONES.externe} YouTube</a>
     </div>
-    ${!estShort && v.desc ? `<div class="desc">${esc(v.desc)}</div>` : ""}`;
+    ${!estShort && v.desc ? `<div class="desc">${esc(v.desc)}</div>` : ""}
+    ${!estShort ? `<div id="commentaires" class="commentaires"></div>` : ""}`;
+  if (!estShort) chargerCommentaires(v.id);
+  majMediaSession(v);
 }
 
 /** Bascule entre plein écran, mini-lecteur et fermé. */
@@ -676,6 +682,90 @@ $("#lecteur").addEventListener("touchend", (e) => {
   if (etat.onglet === "shorts" && Math.abs(dy) > 70) return changerShort(dy < 0 ? 1 : -1);
   if (dy > 120 && $("#lecteur").scrollTop === 0) history.back();
 });
+// ---------------------------------------------------------------------------------------------
+// Plein écran en paysage.
+// Le bouton plein écran du lecteur YouTube, ou le nôtre, met la vidéo en plein écran ; on demande
+// alors au téléphone de pivoter en paysage (« screen.orientation.lock »), et de revenir en
+// portrait à la sortie. Android ne l'autorise qu'en plein écran : c'est justement le cas.
+// ---------------------------------------------------------------------------------------------
+async function pleinEcran() {
+  try { await $("#lecteur-cadre").requestFullscreen({ navigationUI: "hide" }); } catch { toast("Plein écran refusé par le navigateur"); }
+}
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement) screen.orientation?.lock?.("landscape").catch(() => {});
+  else screen.orientation?.unlock?.();
+});
+
+// ---------------------------------------------------------------------------------------------
+// Son en arrière-plan : quand on passe sur une autre appli, Android met la page en pause.
+// Si la vidéo jouait, on la relance aussitôt (avec l'option « lecture en arrière-plan » de Brave,
+// le son continue alors). On affiche aussi la vidéo dans la notification (lecture / pause).
+// ---------------------------------------------------------------------------------------------
+let jouaitAvantSortie = false;
+document.addEventListener("visibilitychange", () => {
+  if (!joueur?.getPlayerState) return;
+  if (document.visibilityState === "hidden") {
+    jouaitAvantSortie = joueur.getPlayerState() === 1 || joueur.getPlayerState() === 3;   // 3 = chargement
+    if (jouaitAvantSortie) for (const t of [300, 1200, 3000]) setTimeout(() => relancerSiArriere(2), t);
+  } else jouaitAvantSortie = false;
+});
+/** Appelé à chaque changement d'état du lecteur : 2 = pause. */
+function relancerSiArriere(etatLecteur) {
+  if (etatLecteur === 2 && jouaitAvantSortie && document.visibilityState === "hidden") joueur?.playVideo?.();
+}
+
+function majMediaSession(v) {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: v.titre, artist: chaineDe(v).titre,
+      artwork: [{ src: miniature(v.id), sizes: "480x360", type: "image/jpeg" }],
+    });
+    navigator.mediaSession.setActionHandler("play", () => { jouaitAvantSortie = true; joueur?.playVideo?.(); });
+    navigator.mediaSession.setActionHandler("pause", () => { jouaitAvantSortie = false; joueur?.pauseVideo?.(); });
+    navigator.mediaSession.setActionHandler("nexttrack", lecture.liste.length > 1 ? () => changerShort(1) : null);
+    navigator.mediaSession.setActionHandler("previoustrack", lecture.liste.length > 1 ? () => changerShort(-1) : null);
+  } catch { /* pas grave */ }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commentaires (API YouTube, commentThreads : 1 unité par page de 20 commentaires).
+// ---------------------------------------------------------------------------------------------
+let pageCommentaires = null;
+async function chargerCommentaires(id, suite = false) {
+  const zone = $("#commentaires");
+  if (!zone) return;
+  if (!etat.cle) { zone.innerHTML = `<p class="meta">Ajoute une clé API YouTube dans les réglages pour voir les commentaires.</p>`; return; }
+  if (!suite) { zone.innerHTML = `<h3>Commentaires</h3><p class="meta">Chargement…</p>`; pageCommentaires = null; }
+  const p = new URLSearchParams({ part: "snippet", videoId: id, maxResults: "20", order: "relevance", textFormat: "plainText", key: etat.cle });
+  if (suite && pageCommentaires) p.set("pageToken", pageCommentaires);
+  try {
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/commentThreads?${p}`);
+    const json = await r.json();
+    if (lecture.liste[lecture.index]?.id !== id) return;            // on a changé de vidéo entre-temps
+    if (!r.ok) {
+      const raison = json?.error?.errors?.[0]?.reason;
+      zone.innerHTML = `<h3>Commentaires</h3><p class="meta">${raison === "commentsDisabled" ? "Les commentaires sont désactivés sur cette vidéo." : "Commentaires indisponibles pour le moment."}</p>`;
+      return;
+    }
+    pageCommentaires = json.nextPageToken ?? null;
+    const html = (json.items ?? []).map((it) => {
+      const c = it.snippet.topLevelComment.snippet;
+      const rep = it.snippet.totalReplyCount;
+      return `<div class="commentaire">
+        <img class="avatar petit" loading="lazy" src="${esc(c.authorProfileImageUrl)}" alt="">
+        <div><div class="meta">${esc(c.authorDisplayName)} · ${ilYa(c.publishedAt)}</div>
+          <p>${esc(c.textOriginal ?? c.textDisplay)}</p>
+          <div class="meta">👍 ${c.likeCount ? nf.format(c.likeCount) : ""}${rep ? ` · ${rep} réponse${rep > 1 ? "s" : ""}` : ""}</div></div>
+      </div>`;
+    }).join("");
+    if (!suite) zone.innerHTML = `<h3>Commentaires</h3>`;
+    zone.querySelector(".plus-commentaires")?.remove();
+    zone.insertAdjacentHTML("beforeend", html || `<p class="meta">Aucun commentaire.</p>`);
+    if (pageCommentaires) zone.insertAdjacentHTML("beforeend", `<button class="bouton secondaire plus-commentaires" data-action="plus-commentaires">Plus de commentaires</button>`);
+  } catch { zone.innerHTML = `<h3>Commentaires</h3><p class="meta">Pas de réseau.</p>`; }
+}
+
 function changerShort(sens) {
   const i = lecture.index + sens;
   if (i < 0 || i >= lecture.liste.length) return toast(sens > 0 ? "C'était le dernier" : "C'est le premier");
@@ -1021,6 +1111,8 @@ document.addEventListener("click", async (e) => {
     case "plus-tard": basculerPlusTard(lecture.liste[lecture.index]); afficherInfos(lecture.liste[lecture.index]); break;
     case "partager": partager(lecture.liste[lecture.index]); break;
     case "suivant": changerShort(1); break;
+    case "plein-ecran": pleinEcran(); break;
+    case "plus-commentaires": chargerCommentaires(lecture.liste[lecture.index].id, true); break;
     case "precedent": changerShort(-1); break;
   }
 });

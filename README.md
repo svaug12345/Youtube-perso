@@ -1,6 +1,6 @@
 # Mes Chaînes
 
-## 🌐 Version web (v2.2.0) — **baiji.fr/Youtube-perso/**
+## 🌐 Version web (v2.3.0) — **baiji.fr/Youtube-perso/**
 Une appli web installée depuis **Brave** : les vidéos se lisent directement dedans, avec le blocage des pubs de Brave.
 
 - **Fil** : les vidéos de mes chaînes, **sans Shorts**, par catégorie, badge « VU », filtre « Non vues »
@@ -8,6 +8,8 @@ Une appli web installée depuis **Brave** : les vidéos se lisent directement de
   (avec une clé API YouTube) ; 👍 pour suivre la chaîne, 👎 pour ne plus la voir
 - **Shorts** : ceux de mes chaînes, rangés à part, ou des Shorts de découverte ; glisser pour passer au suivant
 - **Plus tard** : ma liste à regarder plus tard, et « Reprendre » les vidéos commencées
+- **v2.3** : plein écran en paysage, le son continue quand on change d'appli (option « lecture en arrière-plan » de Brave),
+  commentaires sous la vidéo (clé API)
 - **Abonnements depuis l'appli (v2.2)** : ⋮ → « S'abonner » / « Se désabonner », liste des chaînes dans les réglages
   (nécessite un jeton GitHub fine-grained : Contents + Actions en écriture sur ce dépôt). Tirer pour rafraîchir relance le robot.
 - **Vues et durées partout (v2.2)** : demandées à l'API YouTube avec la clé ; recherches Découvrir triées par vues, sans Shorts

@@ -234,3 +234,13 @@ body.avec-mini .toast { bottom: calc(var(--haut-onglets) + 80px + var(--bas)); }
 .ajout-chaine input { flex: 1; min-width: 0; }
 .ajout-chaine .bouton { margin-top: 0; flex: none; }
 .categories { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+
+/* ---------- v2.3 : plein écran et commentaires ---------- */
+.lecteur-cadre:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; background: #000; }
+.commentaires { margin-top: 18px; }
+.commentaires h3 { font-size: 16px; margin: 0 0 10px; }
+.commentaire { display: flex; gap: 12px; margin-bottom: 16px; }
+.commentaire > div { min-width: 0; }
+.commentaire p { margin: 2px 0 4px; font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+.avatar.petit { width: 28px; height: 28px; }
+.plus-commentaires { width: 100%; margin-top: 0; }
