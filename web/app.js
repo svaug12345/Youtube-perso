@@ -12,7 +12,7 @@
 // Nouveautés v2.3.0 : plein écran en paysage, le son continue quand on change d'appli, commentaires.
 // =============================================================================================
 
-const VERSION = "2.3.0";
+const VERSION = "2.3.1";
 const DEPOT = "https://github.com/svaug12345/Youtube-perso";
 const EDITER_CHAINES = `${DEPOT}/edit/main/channels.json`;   // ouvre l'éditeur GitHub de la liste
 const PAR_PAGE = 40;                                          // vidéos affichées avant « Voir plus »
@@ -1167,6 +1167,18 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // Le « service worker » permet l'installation comme appli et l'ouverture sans réseau.
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+// Mise à jour de l'appli : on vérifie s'il y a une nouvelle version au démarrage et à chaque retour
+// sur l'appli ; quand le nouveau service worker prend la main, on recharge la page une fois.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let dejaRecharge = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (dejaRecharge || modeLecteur === "plein") return;     // on ne coupe pas une vidéo en cours
+    dejaRecharge = true;
+    location.reload();
+  });
+}
 
 charger();

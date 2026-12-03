@@ -4,7 +4,7 @@
 // (on retrouve alors le dernier fil chargé).
 // ⚠️ Changer VERSION à chaque mise à jour pour que les téléphones récupèrent les nouveaux fichiers.
 // =============================================================================================
-const VERSION = "mc-2.3.0";
+const VERSION = "mc-2.3.1";
 const COQUILLE = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
 // Installation : on met de côté les fichiers de l'appli.
@@ -25,7 +25,9 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin) return;   // YouTube, Google : on ne touche pas
   const cle = url.pathname.endsWith("feed.json") ? new Request("feed.json") : e.request;  // ignore le ?t=…
   e.respondWith(
-    fetch(e.request)
+    // « no-cache » : on redemande toujours au serveur si le fichier a changé (sinon le navigateur
+    // peut resservir une ancienne version pendant 10 min, et l'appli ne se met pas à jour).
+    fetch(e.request, { cache: "no-cache" })
       .then((r) => { if (r.ok) { const copie = r.clone(); caches.open(VERSION).then((c) => c.put(cle, copie)); } return r; })
       .catch(() => caches.match(cle).then((r) => r || caches.match("index.html")))
   );
