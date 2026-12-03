@@ -1,0 +1,595 @@
+// =============================================================================================
+// Mes Chaînes — appli web
+// Tout se passe dans le navigateur (Brave) : pas de serveur à nous.
+//  - feed.json  : préparé toutes les heures par le robot GitHub (scripts/build-feed.mjs)
+//  - localStorage : ce qui est propre à ce téléphone (vidéos vues, Plus tard, clé API, réglages)
+//  - API YouTube : seulement pour les recherches de l'onglet Découvrir, si une clé est réglée
+// =============================================================================================
+
+const VERSION = "2.0.0";
+const DEPOT = "https://github.com/svaug12345/Youtube-perso";
+const EDITER_CHAINES = `${DEPOT}/edit/main/channels.json`;   // ouvre l'éditeur GitHub de la liste
+const PAR_PAGE = 40;                                          // vidéos affichées avant « Voir plus »
+
+// ---------------------------------------------------------------------------------------------
+// Petite mémoire locale. Chaque lecture/écriture est protégée par try/catch : en navigation
+// privée ou si le stockage est plein, l'appli continue de marcher (elle oublie juste).
+// ---------------------------------------------------------------------------------------------
+const memoire = {
+  lire(cle, defaut) {
+    try { const v = localStorage.getItem("mc." + cle); return v === null ? defaut : JSON.parse(v); }
+    catch { return defaut; }
+  },
+  ecrire(cle, valeur) {
+    try { localStorage.setItem("mc." + cle, JSON.stringify(valeur)); } catch { /* tant pis */ }
+  },
+};
+
+// L'état de l'appli : tout ce qu'il faut pour redessiner l'écran.
+const etat = {
+  donnees: null,                                   // contenu de feed.json
+  chaines: new Map(),                              // identifiant de chaîne → { titre, avatar, categorie }
+  onglet: memoire.lire("onglet", "fil"),
+  filtre: "Tout",                                  // catégorie choisie dans le Fil, ou "ch:UC…" pour une chaîne
+  sourceShorts: "miennes",                         // « miennes » ou « decouverte »
+  limite: PAR_PAGE,
+  vues: new Set(memoire.lire("vues", [])),         // identifiants des vidéos déjà ouvertes
+  plusTard: memoire.lire("plusTard", []),          // vidéos complètes (pour les afficher sans feed.json)
+  masquerVues: memoire.lire("masquerVues", false),
+  cle: memoire.lire("cle", ""),                    // clé API YouTube (facultative)
+  themes: memoire.lire("themes", null),            // null = utiliser ceux de channels.json
+  bloquees: new Set(memoire.lire("bloquees", [])), // chaînes refusées (👎) dans Découvrir
+  recherches: null,                                // résultats de recherche Découvrir (vidéos)
+  recherchesShorts: null,                          // idem pour les Shorts
+};
+
+const $ = (sel) => document.querySelector(sel);
+const contenu = $("#contenu");
+
+// ---------------------------------------------------------------------------------------------
+// Outils d'affichage
+// ---------------------------------------------------------------------------------------------
+
+/** Évite qu'un titre contenant « < » casse la page (ou injecte du code). */
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/** « il y a 3 heures », « il y a 2 jours »… */
+const rtf = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
+function ilYa(iso) {
+  const s = (new Date(iso) - Date.now()) / 1000;
+  for (const [unite, duree] of [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]]) {
+    if (Math.abs(s) >= duree) return rtf.format(Math.round(s / duree), unite);
+  }
+  return "à l'instant";
+}
+
+/** 1234567 → « 1,2 M vues » */
+const nf = new Intl.NumberFormat("fr", { notation: "compact", maximumFractionDigits: 1 });
+const vues = (n) => (n ? `${nf.format(n)} vues` : "");
+
+/** Miniature YouTube. hqdefault est en 4:3 avec des bandes : object-fit: cover les coupe. */
+const miniature = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+
+/** Nom et avatar de la chaîne d'une vidéo (du feed, ou fournis par la recherche API). */
+const chaineDe = (v) => etat.chaines.get(v.ch) ?? { titre: v.chTitre ?? "", avatar: null, categorie: null };
+
+function toast(texte) {
+  const t = $("#toast");
+  t.textContent = texte;
+  t.hidden = false;
+  clearTimeout(toast.minuteur);
+  toast.minuteur = setTimeout(() => (t.hidden = true), 2600);
+}
+
+const ICONES = {
+  plus: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>',
+  horloge: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4 3.2 3.2-1.4 1.4L11 13.2V6h2z"/></svg>',
+  oeil: '<svg viewBox="0 0 24 24"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>',
+  liste: '<svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>',
+  partager: '<svg viewBox="0 0 24 24"><path d="M18 16a3 3 0 0 0-2.2 1l-7-4a3 3 0 0 0 0-2l7-4A3 3 0 1 0 15 5l-7 4a3 3 0 1 0 0 6l7 4a3 3 0 1 0 3-3z"/></svg>',
+  externe: '<svg viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>',
+  pouceHaut: '<svg viewBox="0 0 24 24"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3a1.5 1.5 0 0 0-.4-1L13.2 1 7.6 6.6A2 2 0 0 0 7 8v11a2 2 0 0 0 2 2h9a2 2 0 0 0 1.8-1.2l3-7.1.2-.7z"/></svg>',
+  pouceBas: '<svg viewBox="0 0 24 24"><path d="M22 3h-4v12h4zM2 14a2 2 0 0 0 2 2h6.3l-1 4.6v.3c0 .4.2.8.4 1l1.1 1.1 5.6-5.6A2 2 0 0 0 17 16V5a2 2 0 0 0-2-2H6a2 2 0 0 0-1.8 1.2l-3 7.1L1 12z"/></svg>',
+  haut: '<svg viewBox="0 0 24 24"><path d="m12 8-6 6 1.4 1.4 4.6-4.6 4.6 4.6L18 14z"/></svg>',
+  bas: '<svg viewBox="0 0 24 24"><path d="m12 16 6-6-1.4-1.4-4.6 4.6-4.6-4.6L6 10z"/></svg>',
+};
+
+// ---------------------------------------------------------------------------------------------
+// Chargement de feed.json (préparé par le robot GitHub)
+// ---------------------------------------------------------------------------------------------
+async function charger() {
+  try {
+    // ?t=… : on contourne le cache du navigateur pour avoir la toute dernière version.
+    const r = await fetch(`feed.json?t=${Date.now()}`);
+    if (!r.ok) throw new Error(r.status);
+    etat.donnees = await r.json();
+  } catch {
+    // Pas de réseau : le « service worker » (sw.js) a peut-être gardé une copie.
+    try { etat.donnees = await (await fetch("feed.json")).json(); } catch { etat.donnees = null; }
+  }
+  etat.chaines = new Map((etat.donnees?.chaines ?? []).map((c) => [c.id, c]));
+  const maj = etat.donnees?.genere;
+  $("#maj").textContent = maj ? `màj ${ilYa(maj)}` : "";
+  afficher();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dessin d'une vidéo (format paysage) et d'un Short (format portrait)
+// ---------------------------------------------------------------------------------------------
+function carteVideo(v, { pouces = false } = {}) {
+  const c = chaineDe(v);
+  const vue = etat.vues.has(v.id);
+  const infos = [c.titre, vues(v.vues), v.date && ilYa(v.date)].filter(Boolean).join(" · ");
+  return `
+    <article class="video ${vue ? "vue" : ""}" data-id="${esc(v.id)}">
+      <button class="vignette" data-action="lire" aria-label="Lire ${esc(v.titre)}">
+        <img loading="lazy" src="${miniature(v.id)}" alt="">
+        ${vue ? '<span class="badge">VU</span>' : ""}
+      </button>
+      <div class="ligne">
+        ${c.avatar ? `<img class="avatar" loading="lazy" src="${esc(c.avatar)}" alt="">` : '<span class="avatar"></span>'}
+        <div class="textes" data-action="lire">
+          <h3>${esc(v.titre)}</h3>
+          <div class="meta">${esc(infos)}</div>
+        </div>
+        <button class="plus" data-action="menu" aria-label="Plus d'actions">${ICONES.plus}</button>
+      </div>
+      ${pouces ? `<div class="pouces">
+        <button data-action="pouce-haut">${ICONES.pouceHaut} Suivre la chaîne</button>
+        <button data-action="pouce-bas">${ICONES.pouceBas} Pas pour moi</button>
+      </div>` : ""}
+    </article>`;
+}
+
+function carteShort(v) {
+  const vue = etat.vues.has(v.id);
+  return `
+    <button class="short ${vue ? "vue" : ""}" data-id="${esc(v.id)}" data-action="lire">
+      <img loading="lazy" src="${miniature(v.id)}" alt="">
+      <span class="legende">${esc(v.titre)}<small>${esc(chaineDe(v).titre)}</small></span>
+    </button>`;
+}
+
+/** Le bouton « Voir plus » en bas des longues listes. */
+const voirPlus = (total) => total > etat.limite
+  ? `<div style="text-align:center"><button class="bouton secondaire" data-action="voir-plus">Voir plus (${total - etat.limite})</button></div>` : "";
+
+// Toutes les listes affichées sont gardées ici pour retrouver une vidéo à partir de son identifiant.
+let listeAffichee = [];
+
+// ---------------------------------------------------------------------------------------------
+// Les quatre onglets
+// ---------------------------------------------------------------------------------------------
+const TITRES = { fil: "Mon fil", decouvrir: "Découvrir", shorts: "Shorts", plustard: "Plus tard" };
+
+function afficher() {
+  document.querySelectorAll("#onglets button").forEach((b) => b.classList.toggle("actif", b.dataset.onglet === etat.onglet));
+  $("#titre").textContent = TITRES[etat.onglet];
+  $("#filtres").innerHTML = "";
+  if (!etat.donnees && etat.onglet !== "plustard") {
+    contenu.innerHTML = `<div class="vide"><strong>Pas encore de vidéos</strong>
+      Le robot GitHub n'a pas encore préparé ton fil, ou tu n'as pas de réseau.
+      <br><button class="bouton" data-action="recharger">Réessayer</button></div>`;
+    return;
+  }
+  ({ fil: afficherFil, decouvrir: afficherDecouvrir, shorts: afficherShorts, plustard: afficherPlusTard })[etat.onglet]();
+}
+
+// ----- Fil : les vidéos de mes chaînes, sans Shorts -----
+function afficherFil() {
+  const tout = etat.donnees.videos;
+  const categories = [...new Set(etat.donnees.chaines.filter((c) => !c.observation).map((c) => c.categorie))].sort();
+
+  // Pastilles : Tout, chaque catégorie, (la chaîne choisie), et l'interrupteur « non vues »
+  let pastilles = ["Tout", ...categories].map((cat) =>
+    `<button class="pastille ${etat.filtre === cat ? "actif" : ""}" data-filtre="${esc(cat)}">${esc(cat)}</button>`).join("");
+  if (etat.filtre.startsWith("ch:")) {
+    pastilles = `<button class="pastille actif" data-filtre="Tout">✕ ${esc(chaineDe({ ch: etat.filtre.slice(3) }).titre)}</button>` + pastilles;
+  }
+  pastilles += `<button class="pastille discret ${etat.masquerVues ? "actif" : ""}" data-action="basculer-vues">Non vues</button>`;
+  $("#filtres").innerHTML = pastilles;
+
+  let liste = tout.filter((v) => {
+    if (etat.filtre.startsWith("ch:")) return v.ch === etat.filtre.slice(3);
+    return etat.filtre === "Tout" || chaineDe(v).categorie === etat.filtre;
+  });
+  if (etat.masquerVues) liste = liste.filter((v) => !etat.vues.has(v.id));
+
+  listeAffichee = liste;
+  if (!liste.length) {
+    contenu.innerHTML = etat.donnees.chaines.length
+      ? `<div class="vide"><strong>Tout est vu 👌</strong>Rien de nouveau ici pour l'instant.</div>`
+      : `<div class="vide"><strong>Aucune chaîne</strong>Ajoute tes chaînes dans channels.json.<br>
+         <a class="bouton" href="${EDITER_CHAINES}" target="_blank" rel="noopener">Modifier mes chaînes</a></div>`;
+    return;
+  }
+  contenu.innerHTML = `<div class="grille">${liste.slice(0, etat.limite).map((v) => carteVideo(v)).join("")}</div>${voirPlus(liste.length)}`;
+}
+
+// ----- Découvrir : chaînes en observation + recherches sur mes thèmes -----
+function themes() {
+  return (etat.themes ?? etat.donnees.themes ?? []).map((t) => t.trim()).filter(Boolean);
+}
+
+/** Les vidéos proposées ne doivent venir ni de mes chaînes (déjà dans le fil), ni de chaînes refusées. */
+function filtrerDecouverte(liste) {
+  const suivies = new Set(etat.donnees.chaines.filter((c) => !c.observation).map((c) => c.id));
+  const dejaVu = new Set();
+  return liste.filter((v) => {
+    if (suivies.has(v.ch) || etat.bloquees.has(v.ch) || dejaVu.has(v.id)) return false;
+    dejaVu.add(v.id);
+    return true;
+  });
+}
+
+/** Mélange stable sur la journée : l'ordre change chaque jour mais pas à chaque ouverture. */
+function melangeDuJour(liste) {
+  let graine = Number(new Date().toISOString().slice(0, 10).replace(/-/g, ""));
+  const hasard = () => ((graine = (graine * 9301 + 49297) % 233280) / 233280);
+  return liste.map((v) => [hasard(), v]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+}
+
+function afficherDecouvrir() {
+  const observation = melangeDuJour(filtrerDecouverte(etat.donnees.decouverte ?? [])).slice(0, 12);
+  let html = "";
+
+  // 1) Recherches sur mes thèmes (API YouTube)
+  html += `<div class="section"><h2>Sur tes thèmes</h2><span>${esc(themes().join(" · "))}</span></div>`;
+  if (!etat.cle) {
+    html += `<div class="encart"><strong>Ajoute une clé API YouTube</strong> pour voir ici des vidéos récentes
+      sur tes thèmes (photo, ESP32…), venues de chaînes que tu ne connais pas encore.
+      <br><button class="bouton" data-action="reglages">Régler la clé</button></div>`;
+  } else if (etat.recherches === null) {
+    html += `<div class="vide">Recherche en cours…</div>`;
+    lancerRecherches("video");
+  } else if (etat.recherches.erreur) {
+    html += `<div class="encart">${esc(etat.recherches.erreur)}</div>`;
+  } else {
+    const r = filtrerDecouverte(etat.recherches.videos);
+    html += r.length ? `<div class="grille">${r.slice(0, 18).map((v) => carteVideo(v, { pouces: true })).join("")}</div>`
+      : `<div class="vide">Rien de nouveau sur tes thèmes aujourd'hui.</div>`;
+  }
+
+  // 2) Chaînes « en observation »
+  html += `<div class="section"><h2>Chaînes en observation</h2><span>change chaque jour</span></div>`;
+  html += observation.length ? `<div class="grille">${observation.map((v) => carteVideo(v, { pouces: true })).join("")}</div>`
+    : `<div class="vide">Ajoute des chaînes dans « observation » de channels.json pour en voir ici.</div>`;
+
+  listeAffichee = [...filtrerDecouverte(etat.recherches?.videos ?? []), ...observation];
+  contenu.innerHTML = html;
+}
+
+// ----- Shorts : ceux de mes chaînes, ou des Shorts de découverte -----
+function afficherShorts() {
+  $("#filtres").innerHTML = `
+    <button class="pastille ${etat.sourceShorts === "miennes" ? "actif" : ""}" data-source="miennes">Mes chaînes</button>
+    <button class="pastille ${etat.sourceShorts === "decouverte" ? "actif" : ""}" data-source="decouverte">Découverte</button>`;
+
+  let liste;
+  if (etat.sourceShorts === "miennes") {
+    liste = etat.donnees.shorts;
+  } else if (!etat.cle) {
+    contenu.innerHTML = `<div class="encart"><strong>Clé API nécessaire</strong> pour chercher des Shorts sur tes thèmes.
+      <br><button class="bouton" data-action="reglages">Régler la clé</button></div>`;
+    listeAffichee = [];
+    return;
+  } else if (etat.recherchesShorts === null) {
+    contenu.innerHTML = `<div class="vide">Recherche en cours…</div>`;
+    lancerRecherches("short");
+    return;
+  } else if (etat.recherchesShorts.erreur) {
+    contenu.innerHTML = `<div class="encart">${esc(etat.recherchesShorts.erreur)}</div>`;
+    return;
+  } else {
+    liste = filtrerDecouverte(etat.recherchesShorts.videos);
+  }
+  listeAffichee = liste;
+  contenu.innerHTML = liste.length
+    ? `<div class="grille-shorts">${liste.slice(0, etat.limite).map(carteShort).join("")}</div>${voirPlus(liste.length)}`
+    : `<div class="vide"><strong>Aucun Short</strong>Tes chaînes n'en ont pas publié récemment.</div>`;
+}
+
+// ----- Plus tard -----
+function afficherPlusTard() {
+  listeAffichee = etat.plusTard;
+  contenu.innerHTML = etat.plusTard.length
+    ? `<div class="grille">${etat.plusTard.map((v) => carteVideo(v)).join("")}</div>`
+    : `<div class="vide"><strong>Rien à voir plus tard</strong>Touche ⋮ sur une vidéo puis « À regarder plus tard ».</div>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recherches avec l'API YouTube (onglet Découvrir et Shorts « Découverte »)
+// Chaque recherche coûte 100 « unités » sur un quota gratuit de 10 000 par jour.
+// On garde donc les résultats 12 h en mémoire pour ne pas refaire les mêmes recherches.
+// ---------------------------------------------------------------------------------------------
+const DOUZE_HEURES = 12 * 3600 * 1000;
+
+async function rechercher(theme, type) {
+  const cleCache = `rech.${type}.${theme}`;
+  const enCache = memoire.lire(cleCache, null);
+  if (enCache && Date.now() - enCache.t < DOUZE_HEURES) return enCache.videos;
+
+  const depuis = new Date(Date.now() - 30 * 86400000).toISOString();   // vidéos du dernier mois
+  const p = new URLSearchParams({
+    part: "snippet", type: "video", maxResults: "15", key: etat.cle,
+    q: type === "short" ? `${theme} #shorts` : theme,
+    // short = moins de 4 min ; medium = 4 à 20 min (donc pas de Shorts dans Découvrir)
+    videoDuration: type === "short" ? "short" : "medium",
+    publishedAfter: depuis, relevanceLanguage: "fr", regionCode: "FR",
+  });
+  const r = await fetch(`https://www.googleapis.com/youtube/v3/search?${p}`);
+  const json = await r.json();
+  if (!r.ok) {
+    const raison = json?.error?.errors?.[0]?.reason;
+    throw new Error(raison === "quotaExceeded" ? "Quota du jour atteint : de nouvelles suggestions demain."
+      : raison === "keyInvalid" || r.status === 400 ? "La clé API ne marche pas : vérifie-la dans les réglages."
+      : `YouTube refuse la recherche (${json?.error?.message ?? r.status}).`);
+  }
+  const videos = json.items.map((it) => ({
+    id: it.id.videoId, titre: decodeHtml(it.snippet.title), date: it.snippet.publishedAt,
+    ch: it.snippet.channelId, chTitre: decodeHtml(it.snippet.channelTitle),
+    desc: decodeHtml(it.snippet.description), theme,
+  }));
+  memoire.ecrire(cleCache, { t: Date.now(), videos });
+  return videos;
+}
+
+/** L'API renvoie des titres avec « &#39; » au lieu de « ' » : le navigateur sait les décoder. */
+function decodeHtml(s) { const t = document.createElement("textarea"); t.innerHTML = s ?? ""; return t.value; }
+
+let rechercheEnCours = { video: false, short: false };
+async function lancerRecherches(type) {
+  if (rechercheEnCours[type]) return;
+  rechercheEnCours[type] = true;
+  const cible = type === "short" ? "recherchesShorts" : "recherches";
+  try {
+    const resultats = await Promise.all(themes().map((t) => rechercher(t, type)));
+    // On entrelace les thèmes (1er de chaque thème, puis 2e…) pour varier.
+    const melange = [];
+    for (let i = 0; i < 15; i++) for (const r of resultats) if (r[i]) melange.push(r[i]);
+    etat[cible] = { videos: melange };
+  } catch (e) {
+    etat[cible] = { erreur: e.message, videos: [] };
+  }
+  rechercheEnCours[type] = false;
+  afficher();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lecteur intégré : la vidéo se lit DANS l'appli (lecteur YouTube « nocookie »).
+// Comme l'appli tourne dans Brave, les boucliers de Brave s'appliquent aussi au lecteur.
+// ---------------------------------------------------------------------------------------------
+let lecture = { liste: [], index: 0 };
+
+function lire(v, liste = [v]) {
+  lecture = { liste, index: Math.max(0, liste.findIndex((x) => x.id === v.id)) };
+  history.pushState({ lecteur: true }, "");        // le bouton Retour d'Android fermera le lecteur
+  montrerLecture();
+}
+
+function montrerLecture() {
+  const v = lecture.liste[lecture.index];
+  const estShort = etat.onglet === "shorts";
+  marquerVue(v.id, true);
+
+  const p = new URLSearchParams({ autoplay: "1", rel: "0", playsinline: "1", modestbranding: "1" });
+  $("#lecteur").classList.toggle("vertical", estShort);
+  $("#lecteur-cadre").innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.id)}?${p}"
+    allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+    referrerpolicy="strict-origin-when-cross-origin" title="${esc(v.titre)}"></iframe>`;
+
+  const c = chaineDe(v);
+  const dansPlusTard = etat.plusTard.some((x) => x.id === v.id);
+  $("#lecteur-infos").innerHTML = `
+    <h2>${esc(v.titre)}</h2>
+    <div class="meta">${esc([c.titre, vues(v.vues), v.date && ilYa(v.date)].filter(Boolean).join(" · "))}</div>
+    <div class="actions">
+      ${estShort ? `<button class="bouton secondaire" data-action="precedent">${ICONES.haut} Précédent</button>
+                    <button class="bouton" data-action="suivant">${ICONES.bas} Suivant</button>` : ""}
+      <button class="bouton secondaire" data-action="plus-tard">${ICONES.horloge} ${dansPlusTard ? "Retirer de Plus tard" : "Plus tard"}</button>
+      <a class="bouton secondaire" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">${ICONES.externe} Sur YouTube</a>
+    </div>
+    ${!estShort && v.desc ? `<div class="desc">${esc(v.desc)}</div>` : ""}`;
+  $("#lecteur").hidden = false;
+  document.body.style.overflow = "hidden";
+}
+
+function fermerLecteur() {
+  $("#lecteur").hidden = true;
+  $("#lecteur-cadre").innerHTML = "";               // retirer l'iframe arrête le son
+  document.body.style.overflow = "";
+  afficher();                                       // pour afficher le badge « VU »
+}
+
+// Shorts : glisser vers le haut / le bas sur les infos passe au suivant / précédent
+let departY = null;
+$("#lecteur").addEventListener("touchstart", (e) => (departY = e.touches[0].clientY), { passive: true });
+$("#lecteur").addEventListener("touchend", (e) => {
+  if (departY === null || etat.onglet !== "shorts") return;
+  const dy = e.changedTouches[0].clientY - departY;
+  if (Math.abs(dy) > 70) changerShort(dy < 0 ? 1 : -1);
+  departY = null;
+});
+function changerShort(sens) {
+  const i = lecture.index + sens;
+  if (i < 0 || i >= lecture.liste.length) return toast(sens > 0 ? "C'était le dernier" : "C'est le premier");
+  lecture.index = i;
+  montrerLecture();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vues et « Plus tard »
+// ---------------------------------------------------------------------------------------------
+function marquerVue(id, vue) {
+  vue ? etat.vues.add(id) : etat.vues.delete(id);
+  // On ne garde que les 3000 dernières pour ne pas remplir le téléphone.
+  memoire.ecrire("vues", [...etat.vues].slice(-3000));
+}
+
+function basculerPlusTard(v) {
+  const i = etat.plusTard.findIndex((x) => x.id === v.id);
+  if (i >= 0) { etat.plusTard.splice(i, 1); toast("Retiré de Plus tard"); }
+  else {
+    // On copie aussi le nom de la chaîne : la vidéo restera lisible même si elle sort du fil.
+    etat.plusTard.unshift({ ...v, chTitre: chaineDe(v).titre });
+    toast("Ajouté à Plus tard");
+  }
+  memoire.ecrire("plusTard", etat.plusTard);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Feuille du bas : menu ⋮ d'une vidéo, et réglages
+// ---------------------------------------------------------------------------------------------
+function ouvrirFeuille(html) {
+  $("#feuille").innerHTML = `<div class="poignee"></div>${html}`;
+  $("#feuille").hidden = $("#voile").hidden = false;
+  history.pushState({ feuille: true }, "");
+}
+function fermerFeuille() { $("#feuille").hidden = $("#voile").hidden = true; }
+
+let videoDuMenu = null;
+function menuVideo(v) {
+  videoDuMenu = v;
+  const vue = etat.vues.has(v.id);
+  const dansPlusTard = etat.plusTard.some((x) => x.id === v.id);
+  const connue = etat.chaines.has(v.ch);
+  ouvrirFeuille(`
+    <h2>${esc(v.titre)}</h2>
+    <button class="choix" data-menu="plus-tard">${ICONES.horloge} ${dansPlusTard ? "Retirer de Plus tard" : "À regarder plus tard"}</button>
+    <button class="choix" data-menu="vue">${ICONES.oeil} ${vue ? "Marquer comme non vue" : "Marquer comme vue"}</button>
+    ${connue ? `<button class="choix" data-menu="chaine">${ICONES.liste} Toutes les vidéos de ${esc(chaineDe(v).titre)}</button>` : ""}
+    <button class="choix" data-menu="partager">${ICONES.partager} Partager</button>
+    <button class="choix" data-menu="youtube">${ICONES.externe} Ouvrir sur YouTube</button>`);
+}
+
+function reglages() {
+  const erreurs = etat.donnees?.erreurs ?? [];
+  ouvrirFeuille(`
+    <h2>Réglages</h2>
+    <div class="reglages">
+      <label>Mes chaînes</label>
+      <p>La liste est dans le fichier <b>channels.json</b> du dépôt GitHub. Après une modification, le fil se met à jour en 1 à 2 minutes.</p>
+      <a class="bouton" href="${EDITER_CHAINES}" target="_blank" rel="noopener">Modifier mes chaînes</a>
+      ${erreurs.length ? `<p class="erreurs">⚠️ ${erreurs.map(esc).join("<br>⚠️ ")}</p>` : ""}
+
+      <div class="interrupteur">Masquer les vidéos vues <input type="checkbox" id="r-vues" ${etat.masquerVues ? "checked" : ""}></div>
+
+      <label for="r-cle">Clé API YouTube (pour Découvrir)</label>
+      <input id="r-cle" type="password" autocomplete="off" placeholder="AIza…" value="${esc(etat.cle)}">
+      <p>Gardée seulement sur ce téléphone. À créer sur console.cloud.google.com (API « YouTube Data API v3 »),
+         et à limiter au site baiji.fr pour qu'elle ne serve à personne d'autre.</p>
+
+      <label for="r-themes">Thèmes de Découvrir (un par ligne)</label>
+      <textarea id="r-themes">${esc(themes().join("\n"))}</textarea>
+
+      <button class="bouton" data-action="enregistrer-reglages" style="width:100%">Enregistrer</button>
+      <button class="bouton secondaire" data-action="tout-vu" style="width:100%">Tout marquer comme vu</button>
+      <p class="version">Mes Chaînes v${VERSION} · fil préparé ${etat.donnees?.genere ? ilYa(etat.donnees.genere) : "jamais"}</p>
+    </div>`);
+}
+
+function enregistrerReglages() {
+  etat.cle = $("#r-cle").value.trim();
+  const t = $("#r-themes").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  etat.themes = t;
+  etat.masquerVues = $("#r-vues").checked;
+  memoire.ecrire("cle", etat.cle);
+  memoire.ecrire("themes", t);
+  memoire.ecrire("masquerVues", etat.masquerVues);
+  etat.recherches = etat.recherchesShorts = null;    // relancer les recherches avec les nouveaux réglages
+  history.back();
+  toast("Réglages enregistrés");
+}
+
+// 👍 sur une découverte : on prépare la ligne à coller dans channels.json et on ouvre l'éditeur GitHub.
+async function suivreChaine(v) {
+  const ligne = `{ "chaine": "${v.ch}", "categorie": "Découvertes" },`;
+  try { await navigator.clipboard.writeText(ligne); } catch { /* presse-papier refusé */ }
+  toast(`Ligne copiée : colle-la dans « chaines » (${chaineDe(v).titre})`);
+  setTimeout(() => window.open(EDITER_CHAINES, "_blank", "noopener"), 900);
+}
+
+// 👎 : on ne veut plus voir cette chaîne dans Découvrir.
+function refuserChaine(v) {
+  etat.bloquees.add(v.ch);
+  memoire.ecrire("bloquees", [...etat.bloquees]);
+  toast(`${chaineDe(v).titre || "Chaîne"} : on ne te la proposera plus`);
+  afficher();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Un seul écouteur de clics pour toute la page : il regarde l'attribut data-… du bouton touché.
+// ---------------------------------------------------------------------------------------------
+const trouver = (id) => listeAffichee.find((v) => v.id === id) ?? lecture.liste.find((v) => v.id === id);
+
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-action], [data-onglet], [data-filtre], [data-source], [data-menu]");
+  if (!el) return;
+  const carte = el.closest("[data-id]");
+  const v = carte && trouver(carte.dataset.id);
+
+  if (el.dataset.onglet) {
+    etat.onglet = el.dataset.onglet; etat.limite = PAR_PAGE;
+    memoire.ecrire("onglet", etat.onglet);
+    afficher(); scrollTo(0, 0); return;
+  }
+  if (el.dataset.filtre) { etat.filtre = el.dataset.filtre; etat.limite = PAR_PAGE; afficher(); scrollTo(0, 0); return; }
+  if (el.dataset.source) { etat.sourceShorts = el.dataset.source; etat.limite = PAR_PAGE; afficher(); return; }
+
+  if (el.dataset.menu) {
+    const m = el.dataset.menu, w = videoDuMenu;
+    history.back();                                   // ferme la feuille
+    if (m === "plus-tard") basculerPlusTard(w);
+    if (m === "vue") marquerVue(w.id, !etat.vues.has(w.id));
+    if (m === "chaine") { etat.onglet = "fil"; etat.filtre = "ch:" + w.ch; scrollTo(0, 0); }
+    if (m === "youtube") window.open(`https://www.youtube.com/watch?v=${w.id}`, "_blank", "noopener");
+    if (m === "partager") {
+      const url = `https://youtu.be/${w.id}`;
+      try { await navigator.share({ title: w.titre, url }); }
+      catch { try { await navigator.clipboard.writeText(url); toast("Lien copié"); } catch {} }
+    }
+    setTimeout(afficher, 50);
+    return;
+  }
+
+  switch (el.dataset.action) {
+    case "lire": if (v) lire(v, listeAffichee); break;
+    case "menu": if (v) menuVideo(v); break;
+    case "pouce-haut": if (v) suivreChaine(v); break;
+    case "pouce-bas": if (v) refuserChaine(v); break;
+    case "voir-plus": etat.limite += PAR_PAGE; afficher(); break;
+    case "basculer-vues": etat.masquerVues = !etat.masquerVues; memoire.ecrire("masquerVues", etat.masquerVues); afficher(); break;
+    case "recharger": charger(); break;
+    case "reglages": reglages(); break;
+    case "enregistrer-reglages": enregistrerReglages(); break;
+    case "tout-vu":
+      (etat.donnees?.videos ?? []).forEach((x) => etat.vues.add(x.id));
+      marquerVue("", false); history.back(); toast("Tout est marqué comme vu"); afficher(); break;
+    case "plus-tard": basculerPlusTard(lecture.liste[lecture.index]); montrerLecture(); break;
+    case "suivant": changerShort(1); break;
+    case "precedent": changerShort(-1); break;
+  }
+});
+
+$("#btn-reglages").addEventListener("click", reglages);
+$("#lecteur-fermer").addEventListener("click", () => history.back());
+$("#voile").addEventListener("click", () => history.back());
+
+// Bouton Retour d'Android (ou du navigateur) : ferme d'abord le lecteur ou la feuille ouverte.
+addEventListener("popstate", () => {
+  if (!$("#feuille").hidden) return fermerFeuille();
+  if (!$("#lecteur").hidden) return fermerLecteur();
+});
+
+// Quand on revient sur l'appli après un moment, on recharge le fil (le robot a pu passer).
+let derniereCharge = Date.now();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && Date.now() - derniereCharge > 10 * 60000) {
+    derniereCharge = Date.now(); charger();
+  }
+});
+
+// Le « service worker » permet l'installation comme appli et l'ouverture sans réseau.
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+charger();

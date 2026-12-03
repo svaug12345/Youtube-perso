@@ -1,5 +1,32 @@
 # Mes Chaînes
 
+## 🌐 Version web (v2.0.0) — **baiji.fr/Youtube-perso/**
+Une appli web installée depuis **Brave** : les vidéos se lisent directement dedans, avec le blocage des pubs de Brave.
+
+- **Fil** : les vidéos de mes chaînes, **sans Shorts**, par catégorie, badge « VU », filtre « Non vues »
+- **Découvrir** : des vidéos de chaînes « en observation » (change chaque jour) + des recherches sur mes thèmes
+  (avec une clé API YouTube) ; 👍 pour suivre la chaîne, 👎 pour ne plus la voir
+- **Shorts** : ceux de mes chaînes, rangés à part, ou des Shorts de découverte ; glisser pour passer au suivant
+- **Plus tard** : ma liste à regarder plus tard
+
+### Comment ça marche
+- `channels.json` : **ma liste de chaînes** (à modifier depuis l'appli GitHub), les chaînes en observation et les thèmes.
+- `scripts/build-feed.mjs` : le robot. Toutes les heures (GitHub Actions, `site.yml`), il lit les flux RSS
+  de YouTube (sans clé) et fabrique `feed.json`. Astuce : la liste cachée `UULF…` d'une chaîne ne contient
+  que les vidéos classiques, `UUSH…` que les Shorts.
+- `web/` : l'appli (HTML/CSS/JS sans dépendance). Vues, Plus tard et clé API restent sur le téléphone.
+
+### Mise en place (une seule fois)
+1. Settings → Pages → Source : **GitHub Actions**.
+2. Actions → « Site web » → **Run workflow**.
+3. Sur le téléphone : ouvrir baiji.fr/Youtube-perso/ dans Brave → menu ⋮ → **Installer l'appli**.
+4. Facultatif, pour Découvrir : créer une clé « YouTube Data API v3 » sur console.cloud.google.com,
+   la limiter au site `baiji.fr/*`, puis la coller dans les réglages de l'appli.
+
+---
+
+## 📱 Version Android (v1.0.0)
+
 Mon YouTube à moi, pour Android : les dernières vidéos **des seules chaînes que j'ai choisies**,
 rangées par catégories, sans algorithme, sans Shorts, et **ouvertes dans Brave (donc sans pub)**.
 

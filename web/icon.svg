@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Icône SV : un écran avec un bouton lecture, en blanc sur le teal (zone sûre au centre pour Android) -->
+  <rect width="512" height="512" fill="#0F7C7B"/>
+  <g transform="translate(128 128) scale(10.667)" fill="#fff">
+    <path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zm-5-6-7 4V7z"/>
+  </g>
+</svg>

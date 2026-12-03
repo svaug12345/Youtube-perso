@@ -1,0 +1,58 @@
+# Site web « Mes Chaînes » (baiji.fr/Youtube-perso/)
+# Toutes les heures, le robot récupère les nouvelles vidéos de mes chaînes (flux RSS de YouTube),
+# fabrique feed.json et republie le site sur GitHub Pages. Rien n'est enregistré dans le dépôt :
+# le site est reconstruit à chaque fois, donc pas de commits automatiques qui s'accumulent.
+#
+# ⚠️ Une seule fois : Settings → Pages → Source = « GitHub Actions ».
+name: Site web
+
+on:
+  schedule:
+    - cron: "17 * * * *"        # toutes les heures, à h17 (heure UTC)
+  push:
+    branches: [main]
+    paths: ["web/**", "channels.json", "scripts/**", ".github/workflows/site.yml"]
+  workflow_dispatch:            # bouton « Run workflow » pour lancer à la main
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Si deux mises à jour se chevauchent, on garde seulement la plus récente.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # Mémorise d'une fois sur l'autre la correspondance @pseudo → identifiant de chaîne.
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: chaines-${{ github.run_id }}
+          restore-keys: chaines-
+
+      - name: Préparer le site
+        run: |
+          mkdir -p dist
+          cp -r web/* dist/
+          node scripts/build-feed.mjs dist
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - id: deploiement
+        uses: actions/deploy-pages@v4

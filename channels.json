@@ -1,0 +1,21 @@
+{
+  "_aide": "Ta liste de chaînes. Modifie ce fichier (appli GitHub ou github.com) : le site se met à jour tout seul en 1 à 2 minutes. Une chaîne = son @pseudo (ou son identifiant UC...) + une catégorie au choix. 'observation' = chaînes que tu ne suis pas vraiment, qui alimentent l'onglet Découvrir. 'themes' = mots-clés pour les recherches de Découvrir (si tu as mis une clé API dans l'appli).",
+
+  "chaines": [
+    { "chaine": "@Micode",            "categorie": "Tech" },
+    { "chaine": "@Underscore_",       "categorie": "Tech" },
+    { "chaine": "@ScienceEtonnante",  "categorie": "Sciences" },
+    { "chaine": "@MonsieurBidouille", "categorie": "Sciences" }
+  ],
+
+  "observation": [
+    "@HugoDecrypte",
+    "@Defakator"
+  ],
+
+  "themes": [
+    "photographie portrait",
+    "ESP32 projet",
+    "Raspberry Pi projet"
+  ]
+}

@@ -5,6 +5,8 @@ name: Build APK
 on:
   push:
     branches: [main]
+    # Les changements du site web ne recompilent pas l'appli Android
+    paths-ignore: ["web/**", "scripts/**", "channels.json", "README.md", ".github/workflows/site.yml"]
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mes Chaînes</title>
+  <meta name="description" content="Mes chaînes YouTube, sans algorithme : mon fil, mes découvertes et les Shorts quand j'en ai envie.">
+  <meta name="theme-color" content="#0E1A1C">
+  <!-- Le « manifest » rend le site installable comme une appli (Brave → menu → Installer l'appli). -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- En-tête : nom de l'appli, heure de la dernière mise à jour, réglages -->
+  <header class="top">
+    <h1 id="titre">Mon fil</h1>
+    <span id="maj" class="maj"></span>
+    <button id="btn-reglages" class="icone" aria-label="Réglages">
+      <svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+    </button>
+  </header>
+
+  <!-- Barre de filtres (catégories, chaîne choisie…) : remplie par app.js selon l'onglet -->
+  <nav id="filtres" class="filtres"></nav>
+
+  <!-- Le contenu de l'onglet actif -->
+  <main id="contenu" class="contenu"></main>
+
+  <!-- Barre d'onglets en bas, à portée de pouce -->
+  <nav class="onglets" id="onglets">
+    <button data-onglet="fil" class="actif">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg><span>Fil</span>
+    </button>
+    <button data-onglet="decouvrir">
+      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.5 6.5-2 5-5 2 2-5z"/></svg><span>Découvrir</span>
+    </button>
+    <button data-onglet="shorts">
+      <svg viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm2 6v8l6-4z"/></svg><span>Shorts</span>
+    </button>
+    <button data-onglet="plustard">
+      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4 3.2 3.2-1.4 1.4L11 13.2V6h2z"/></svg><span>Plus tard</span>
+    </button>
+  </nav>
+
+  <!-- Lecteur vidéo plein écran (caché tant qu'on ne regarde rien) -->
+  <section id="lecteur" class="lecteur" hidden>
+    <div class="lecteur-haut">
+      <button id="lecteur-fermer" class="icone" aria-label="Fermer">
+        <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>
+      </button>
+    </div>
+    <div id="lecteur-cadre" class="lecteur-cadre"></div>
+    <div id="lecteur-infos" class="lecteur-infos"></div>
+  </section>
+
+  <!-- Petit menu d'actions (appui sur ⋮) et fenêtre des réglages -->
+  <div id="voile" class="voile" hidden></div>
+  <section id="feuille" class="feuille" hidden></section>
+
+  <!-- Messages courts (« Ajouté à Plus tard »…) -->
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
