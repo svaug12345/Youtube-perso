@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Récupérer les vidéos des chaînes (flux RSS de YouTube) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Android 11+ : il faut déclarer les applis qu'on veut « voir » (ici Brave, pour savoir s'il est installé) -->
+    <queries>
+        <package android:name="com.brave.browser" />
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.MesChaines">
+        <!-- allowBackup : la liste des chaînes est sauvegardée avec le compte Google du téléphone -->
+
+        <!-- Écran principal : les dernières vidéos de mes chaînes -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- « Partager » depuis l'appli YouTube ou Brave → ajoute la chaîne de la vidéo -->
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Gestion des chaînes et des catégories -->
+        <activity
+            android:name=".ChannelsActivity"
+            android:exported="false" />
+    </application>
+</manifest>

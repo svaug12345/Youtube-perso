@@ -1,0 +1,4 @@
+<!-- Fond de l'icône : teal de la charte SV -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/tealIcon"/>
+</shape>
