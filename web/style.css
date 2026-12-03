@@ -223,3 +223,14 @@ svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
   font-size: 14px; max-width: calc(100% - 32px); text-align: center;
 }
 body.avec-mini .toast { bottom: calc(var(--haut-onglets) + 80px + var(--bas)); }
+
+/* ---------- v2.2 : gestion des chaînes dans les réglages ---------- */
+.liste-chaines { display: grid; gap: 2px; max-height: 40vh; overflow-y: auto; margin: 4px 0 10px; }
+.chaine-reglage { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.chaine-reglage span { flex: 1; min-width: 0; }
+.chaine-reglage b, .chaine-reglage small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chaine-reglage small { color: var(--gris); font-size: 12px; }
+.ajout-chaine { display: flex; gap: 8px; align-items: center; }
+.ajout-chaine input { flex: 1; min-width: 0; }
+.ajout-chaine .bouton { margin-top: 0; flex: none; }
+.categories { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }

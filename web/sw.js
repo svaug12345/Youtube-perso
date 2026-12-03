@@ -4,7 +4,7 @@
 // (on retrouve alors le dernier fil chargé).
 // ⚠️ Changer VERSION à chaque mise à jour pour que les téléphones récupèrent les nouveaux fichiers.
 // =============================================================================================
-const VERSION = "mc-2.1.0";
+const VERSION = "mc-2.2.0";
 const COQUILLE = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
 // Installation : on met de côté les fichiers de l'appli.

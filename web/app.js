@@ -7,9 +7,11 @@
 //
 // Nouveautés v2.1.0 (« façon YouTube ») : durée sur les miniatures, barre rouge de progression,
 // mini-lecteur en bas de l'écran, reprise là où on s'était arrêté, recherche, tirer pour rafraîchir.
+// Nouveautés v2.2.0 : s'abonner / se désabonner depuis l'appli (via un jeton GitHub), vues et durées
+// partout (API YouTube), recherches Découvrir plus pertinentes, robot relancé depuis l'appli.
 // =============================================================================================
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const DEPOT = "https://github.com/svaug12345/Youtube-perso";
 const EDITER_CHAINES = `${DEPOT}/edit/main/channels.json`;   // ouvre l'éditeur GitHub de la liste
 const PAR_PAGE = 40;                                          // vidéos affichées avant « Voir plus »
@@ -41,6 +43,7 @@ const etat = {
   plusTard: memoire.lire("plusTard", []),          // vidéos complètes (pour les afficher sans feed.json)
   masquerVues: memoire.lire("masquerVues", false),
   cle: memoire.lire("cle", ""),                    // clé API YouTube (facultative)
+  jeton: memoire.lire("jeton", ""),                // jeton GitHub (facultatif) : abonnements + relance du robot
   themes: memoire.lire("themes", null),            // null = utiliser ceux de channels.json
   bloquees: new Set(memoire.lire("bloquees", [])), // chaînes refusées (👎) dans Découvrir
   recherches: null,                                // résultats de recherche Découvrir (vidéos)
@@ -110,6 +113,8 @@ const ICONES = {
   partager: '<svg viewBox="0 0 24 24"><path d="M18 16a3 3 0 0 0-2.2 1l-7-4a3 3 0 0 0 0-2l7-4A3 3 0 1 0 15 5l-7 4a3 3 0 1 0 0 6l7 4a3 3 0 1 0 3-3z"/></svg>',
   externe: '<svg viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>',
   pouceHaut: '<svg viewBox="0 0 24 24"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3a1.5 1.5 0 0 0-.4-1L13.2 1 7.6 6.6A2 2 0 0 0 7 8v11a2 2 0 0 0 2 2h9a2 2 0 0 0 1.8-1.2l3-7.1.2-.7z"/></svg>',
+  cloche: '<svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11a6 6 0 0 0-5-5.9V4a1 1 0 0 0-2 0v1.1A6 6 0 0 0 6 11v5l-2 2v1h16v-1z"/></svg>',
+  moins: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm5 11H7v-2h10z"/></svg>',
   pouceBas: '<svg viewBox="0 0 24 24"><path d="M22 3h-4v12h4zM2 14a2 2 0 0 0 2 2h6.3l-1 4.6v.3c0 .4.2.8.4 1l1.1 1.1 5.6-5.6A2 2 0 0 0 17 16V5a2 2 0 0 0-2-2H6a2 2 0 0 0-1.8 1.2l-3 7.1L1 12z"/></svg>',
   haut: '<svg viewBox="0 0 24 24"><path d="m12 8-6 6 1.4 1.4 4.6-4.6 4.6 4.6L18 14z"/></svg>',
   bas: '<svg viewBox="0 0 24 24"><path d="m12 16 6-6-1.4-1.4-4.6 4.6-4.6-4.6L6 10z"/></svg>',
@@ -135,12 +140,22 @@ async function charger() {
   const maj = etat.donnees?.genere;
   $("#maj").textContent = maj ? `màj ${ilYa(maj)}` : "";
   afficher();
+  // Vues et durées manquantes : on les demande à l'API YouTube (1 unité de quota pour 50 vidéos).
+  const d = etat.donnees;
+  if (d && await enrichir([...d.videos, ...(d.decouverte ?? []), ...etat.plusTard])) afficher();
+  // Fil vieux de plus de 90 min et jeton GitHub réglé : on relance le robot nous-mêmes (une fois).
+  if (maj && etat.jeton && !relanceAuto && Date.now() - new Date(maj) > 90 * 60000) {
+    relanceAuto = true;
+    demanderMiseAJour(false);
+  }
 }
+let relanceAuto = false;
 
 // ---------------------------------------------------------------------------------------------
 // Dessin d'une vidéo (format paysage) et d'un Short (format portrait)
 // ---------------------------------------------------------------------------------------------
 function carteVideo(v, { pouces = false } = {}) {
+  completer(v);                                    // vues et durée venues de l'API, si on les a
   const c = chaineDe(v);
   const part = avancement(v);
   const infos = [c.titre, vues(v.vues), v.date && ilYa(v.date)].filter(Boolean).join(" · ");
@@ -364,13 +379,13 @@ async function rechercherAPI(q, type) {
   const enCache = memoire.lire(cleCache, null);
   if (enCache && Date.now() - enCache.t < DOUZE_HEURES) return enCache.videos;
 
-  const p = new URLSearchParams({ part: "snippet", type: "video", maxResults: "15", key: etat.cle,
-    relevanceLanguage: "fr", regionCode: "FR" });
+  const p = new URLSearchParams({ part: "snippet", type: "video", maxResults: "25", key: etat.cle,
+    relevanceLanguage: "fr", regionCode: "FR", safeSearch: "moderate" });
   if (type === "short") { p.set("q", `${q} #shorts`); p.set("videoDuration", "short"); }
   else if (type === "video") {
     p.set("q", q);
-    p.set("videoDuration", "medium");                                  // 4 à 20 min : pas de Shorts
-    p.set("publishedAfter", new Date(Date.now() - 30 * 86400000).toISOString());   // dernier mois
+    // 2 derniers mois, toutes durées : le tri par vues et le filtre anti-Shorts se font après (voir trier()).
+    p.set("publishedAfter", new Date(Date.now() - 60 * 86400000).toISOString());
   } else p.set("q", q);                                                // « libre » : la loupe
   const r = await fetch(`https://www.googleapis.com/youtube/v3/search?${p}`);
   const json = await r.json();
@@ -389,6 +404,68 @@ async function rechercherAPI(q, type) {
   return videos;
 }
 
+/**
+ * Garde les résultats intéressants d'une recherche :
+ *  - vidéos : au moins 3 min (pas de Shorts) et 1 000 vues, les plus vues d'abord
+ *    (la popularité récente est un bon filtre contre les vidéos bâclées) ;
+ *  - Shorts : 3 min maximum, les plus vus d'abord.
+ */
+function trier(liste, type) {
+  const avecInfos = liste.map(completer);
+  const garde = type === "short"
+    ? avecInfos.filter((v) => !v.duree || v.duree <= 180)
+    : avecInfos.filter((v) => (!v.duree || v.duree >= 180) && (!v.vues || v.vues >= 1000));
+  return garde.sort((a, b) => (b.vues ?? 0) - (a.vues ?? 0));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vues et durées via l'API YouTube (videos.list : 1 unité pour 50 vidéos).
+// Gardées 6 h dans le téléphone pour ne pas redemander sans cesse.
+// ---------------------------------------------------------------------------------------------
+const infosVideos = memoire.lire("infosVideos", {});        // id → { v: vues, d: durée (s), t: date }
+const SIX_HEURES = 6 * 3600 * 1000;
+
+/** « PT1H2M3S » (format ISO 8601 de l'API) → 3723 secondes */
+function dureeISO(iso) {
+  const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso ?? "") ?? [];
+  return (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+}
+
+/** Ajoute à une vidéo les vues et la durée connues (sans écraser ce que le robot a déjà mis). */
+function completer(v) {
+  const i = infosVideos[v.id];
+  if (i) { if (!v.vues) v.vues = i.v; if (!v.duree) v.duree = i.d; }
+  return v;
+}
+
+/** Va chercher les infos manquantes. Renvoie true si quelque chose de nouveau est arrivé. */
+async function enrichir(liste) {
+  if (!etat.cle) return false;
+  const ids = [...new Set(liste.filter((v) => {
+    const i = infosVideos[v.id];
+    return !i || Date.now() - i.t > SIX_HEURES;
+  }).map((v) => v.id))].slice(0, 250);
+  let nouveau = false;
+  for (let i = 0; i < ids.length; i += 50) {
+    const p = new URLSearchParams({ part: "statistics,contentDetails", id: ids.slice(i, i + 50).join(","), key: etat.cle });
+    try {
+      const r = await fetch(`https://www.googleapis.com/youtube/v3/videos?${p}`);
+      if (!r.ok) break;
+      for (const it of (await r.json()).items ?? []) {
+        infosVideos[it.id] = { v: +it.statistics?.viewCount || 0, d: dureeISO(it.contentDetails?.duration), t: Date.now() };
+        nouveau = true;
+      }
+    } catch { break; }
+  }
+  if (nouveau) {
+    // On ne garde que les 1 500 vidéos les plus récemment mises à jour.
+    const ids = Object.keys(infosVideos);
+    if (ids.length > 1500) ids.sort((a, b) => infosVideos[a].t - infosVideos[b].t).slice(0, ids.length - 1500).forEach((id) => delete infosVideos[id]);
+    memoire.ecrire("infosVideos", infosVideos);
+  }
+  return nouveau;
+}
+
 /** L'API renvoie des titres avec « &#39; » au lieu de « ' » : le navigateur sait les décoder. */
 function decodeHtml(s) { const t = document.createElement("textarea"); t.innerHTML = s ?? ""; return t.value; }
 
@@ -398,10 +475,12 @@ async function lancerRecherches(type) {
   rechercheEnCours[type] = true;
   const cible = type === "short" ? "recherchesShorts" : "recherches";
   try {
-    const resultats = await Promise.all(themes().map((t) => rechercherAPI(t, type)));
+    const bruts = await Promise.all(themes().map((t) => rechercherAPI(t, type)));
+    await enrichir(bruts.flat());                     // vues + durées de tous les résultats (≈ 2 unités)
+    const resultats = bruts.map((r) => trier(r, type));
     // On entrelace les thèmes (1er de chaque thème, puis 2e…) pour varier.
     const melange = [];
-    for (let i = 0; i < 15; i++) for (const r of resultats) if (r[i]) melange.push(r[i]);
+    for (let i = 0; i < 25; i++) for (const r of resultats) if (r[i]) melange.push(r[i]);
     etat[cible] = { videos: melange };
   } catch (e) {
     etat[cible] = { erreur: e.message, videos: [] };
@@ -414,7 +493,11 @@ async function chercherSurYouTube() {
   const q = etat.recherche.trim().toLowerCase();
   etat.rechercheYT = { q, enCours: true, videos: [] };
   afficher();
-  try { etat.rechercheYT = { q, videos: await rechercherAPI(q, "libre") }; }
+  try {
+    const videos = await rechercherAPI(q, "libre");
+    await enrichir(videos);                            // pour afficher vues et durées
+    etat.rechercheYT = { q, videos: videos.map(completer) };
+  }
   catch (e) { etat.rechercheYT = { q, erreur: e.message, videos: [] }; }
   if (etat.recherche !== null) afficher();
 }
@@ -645,8 +728,10 @@ function menuVideo(v) {
   const vue = etat.vues.has(v.id);
   const dansPlusTard = etat.plusTard.some((x) => x.id === v.id);
   const connue = etat.chaines.has(v.ch);
+  const abonne = estAbonne(v.ch);
   ouvrirFeuille(`
     <h2>${esc(v.titre)}</h2>
+    <button class="choix" data-menu="${abonne ? "desabonner" : "abonner"}">${abonne ? ICONES.moins : ICONES.cloche} ${abonne ? "Se désabonner de" : "S'abonner à"} ${esc(chaineDe(v).titre)}</button>
     <button class="choix" data-menu="plus-tard">${ICONES.horloge} ${dansPlusTard ? "Retirer de Plus tard" : "À regarder plus tard"}</button>
     <button class="choix" data-menu="vue">${ICONES.oeil} ${vue ? "Marquer comme non vue" : "Marquer comme vue"}</button>
     ${connue ? `<button class="choix" data-menu="chaine">${ICONES.liste} Toutes les vidéos de ${esc(chaineDe(v).titre)}</button>` : ""}
@@ -659,9 +744,23 @@ function reglages() {
   ouvrirFeuille(`
     <div class="reglages">
       <h2>Réglages</h2>
-      <label>Mes chaînes</label>
-      <p>La liste est dans le fichier <b>channels.json</b> du dépôt GitHub. Après une modification, le fil se met à jour en 1 à 2 minutes.</p>
-      <a class="bouton" href="${EDITER_CHAINES}" target="_blank" rel="noopener">Modifier mes chaînes</a>
+      <label>Mes chaînes (${mesChaines().length})</label>
+      ${etat.jeton ? `
+        <div class="liste-chaines">${mesChaines().map((c) => `
+          <div class="chaine-reglage">
+            ${c.avatar ? `<img class="avatar" src="${esc(c.avatar)}" alt="">` : '<span class="avatar"></span>'}
+            <span><b>${esc(c.titre)}</b><small>${esc(c.categorie)}</small></span>
+            <button class="pastille" data-action="retirer-chaine" data-ch="${esc(c.id)}">Retirer</button>
+          </div>`).join("")}
+        </div>
+        <div class="ajout-chaine">
+          <input id="r-nouvelle" placeholder="@pseudo ou lien de la chaîne" autocomplete="off">
+          <button class="bouton" data-action="ajouter-chaine">Ajouter</button>
+        </div>
+        <p>Astuce : touche ⋮ sous n'importe quelle vidéo puis « S'abonner ».</p>`
+      : `<p>Pour t'abonner directement depuis l'appli, règle un <b>jeton GitHub</b> plus bas.
+           En attendant, la liste se modifie dans le fichier channels.json.</p>
+         <a class="bouton secondaire" href="${EDITER_CHAINES}" target="_blank" rel="noopener">Modifier channels.json</a>`}
       ${erreurs.length ? `<p class="erreurs">⚠️ ${erreurs.map(esc).join("<br>⚠️ ")}</p>` : ""}
 
       <div class="interrupteur">Masquer les vidéos vues <input type="checkbox" id="r-vues" ${etat.masquerVues ? "checked" : ""}></div>
@@ -670,6 +769,12 @@ function reglages() {
       <input id="r-cle" type="password" autocomplete="off" placeholder="AIza…" value="${esc(etat.cle)}">
       <p>Gardée seulement sur ce téléphone. À créer sur console.cloud.google.com (API « YouTube Data API v3 »),
          et à limiter au site baiji.fr pour qu'elle ne serve à personne d'autre.</p>
+
+      <label for="r-jeton">Jeton GitHub (abonnements depuis l'appli)</label>
+      <input id="r-jeton" type="password" autocomplete="off" placeholder="github_pat_…" value="${esc(etat.jeton)}">
+      <p>Gardé seulement sur ce téléphone. Jeton « fine-grained » limité au dépôt Youtube-perso,
+         avec les droits Contents et Actions en lecture/écriture. Il sert à enregistrer tes abonnements
+         et à relancer le robot quand tu tires la liste vers le bas.</p>
 
       <label for="r-themes">Thèmes de Découvrir (un par ligne)</label>
       <textarea id="r-themes">${esc(themes().join("\n"))}</textarea>
@@ -682,6 +787,8 @@ function reglages() {
 
 function enregistrerReglages() {
   etat.cle = $("#r-cle").value.trim();
+  etat.jeton = $("#r-jeton").value.trim();
+  memoire.ecrire("jeton", etat.jeton);
   const t = $("#r-themes").value.split("\n").map((x) => x.trim()).filter(Boolean);
   etat.themes = t;
   etat.masquerVues = $("#r-vues").checked;
@@ -693,12 +800,162 @@ function enregistrerReglages() {
   toast("Réglages enregistrés");
 }
 
-// 👍 sur une découverte : on prépare la ligne à coller dans channels.json et on ouvre l'éditeur GitHub.
-async function suivreChaine(v) {
-  const ligne = `{ "chaine": "${v.ch}", "categorie": "Découvertes" },`;
-  try { await navigator.clipboard.writeText(ligne); } catch { /* presse-papier refusé */ }
-  toast(`Ligne copiée : colle-la dans « chaines » (${chaineDe(v).titre})`);
-  setTimeout(() => window.open(EDITER_CHAINES, "_blank", "noopener"), 900);
+// ---------------------------------------------------------------------------------------------
+// Abonnements depuis l'appli.
+// La liste des chaînes vit dans channels.json, sur GitHub. Avec un jeton GitHub, l'appli peut
+// modifier ce fichier elle-même (API « contents ») ; la modification relance le robot, qui
+// prépare le nouveau fil en 1 à 2 minutes.
+// ---------------------------------------------------------------------------------------------
+const API_GH = "https://api.github.com/repos/svaug12345/Youtube-perso";
+
+/** Appel à l'API GitHub avec le jeton ; message d'erreur clair si ça coince. */
+async function gh(chemin, options = {}) {
+  const r = await fetch(API_GH + chemin, {
+    ...options,
+    headers: { Authorization: `Bearer ${etat.jeton}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+  });
+  if (!r.ok) {
+    const t = await r.json().catch(() => ({}));
+    throw new Error(r.status === 401 ? "Jeton GitHub refusé : vérifie-le dans les réglages."
+      : r.status === 403 || r.status === 404 ? "Le jeton GitHub n'a pas les droits nécessaires (Contents et Actions en écriture sur Youtube-perso)."
+      : r.status === 409 ? "channels.json a changé entre-temps : réessaie."
+      : `GitHub : ${t.message ?? r.status}`);
+  }
+  return r.status === 204 ? null : r.json();
+}
+
+// GitHub transporte le fichier en base64 ; ces deux fonctions gèrent aussi les accents (UTF-8).
+const versBase64 = (texte) => { let b = ""; for (const o of new TextEncoder().encode(texte)) b += String.fromCharCode(o); return btoa(b); };
+const depuisBase64 = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+
+/** Lit channels.json, le modifie avec la fonction donnée, et l'enregistre (un « commit »). */
+async function modifierChaines(modif, message) {
+  const f = await gh("/contents/channels.json?ref=main");
+  const config = JSON.parse(depuisBase64(f.content));
+  config.chaines ??= [];
+  modif(config);
+  await gh("/contents/channels.json", {
+    method: "PUT",
+    body: JSON.stringify({ message, content: versBase64(JSON.stringify(config, null, 2) + "\n"), sha: f.sha, branch: "main" }),
+  });
+}
+
+// Abonnements faits ou défaits pendant que le robot prépare le nouveau fil
+const enAttente = { ajouts: new Set(), retraits: new Set() };
+
+/** Mes chaînes suivies (hors « observation »), d'après le dernier fil. */
+const mesChaines = () => (etat.donnees?.chaines ?? []).filter((c) => !c.observation && !enAttente.retraits.has(c.id));
+
+function estAbonne(ch) {
+  if (enAttente.ajouts.has(ch)) return true;
+  if (enAttente.retraits.has(ch)) return false;
+  return mesChaines().some((c) => c.id === ch);
+}
+
+let chaineAChoisir = null;
+/** Étape 1 de l'abonnement : choisir la catégorie (pastilles des catégories existantes, ou une nouvelle). */
+function choisirCategorie(v) {
+  if (!etat.jeton) {
+    // Pas de jeton : ancienne méthode, on copie la ligne et on ouvre l'éditeur GitHub.
+    const ligne = `{ "chaine": "${v.ch}", "categorie": "Découvertes" },`;
+    navigator.clipboard?.writeText(ligne).catch(() => {});
+    toast("Règle un jeton GitHub pour t'abonner en un geste. Ligne copiée pour channels.json.");
+    setTimeout(() => window.open(EDITER_CHAINES, "_blank", "noopener"), 1200);
+    return;
+  }
+  chaineAChoisir = { id: v.ch, titre: chaineDe(v).titre || v.chTitre || "cette chaîne" };
+  const categories = [...new Set(mesChaines().map((c) => c.categorie))].sort();
+  ouvrirFeuille(`
+    <div class="reglages">
+      <h2>S'abonner à ${esc(chaineAChoisir.titre)}</h2>
+      <p>Dans quelle catégorie de ton fil ?</p>
+      <div class="categories">${categories.map((c) => `<button class="pastille" data-action="choisir-categorie" data-cat="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+      <label for="r-categorie">Ou une nouvelle catégorie</label>
+      <div class="ajout-chaine">
+        <input id="r-categorie" placeholder="ex. Photo, Bricolage…" autocomplete="off">
+        <button class="bouton" data-action="choisir-categorie">OK</button>
+      </div>
+    </div>`);
+}
+
+/** Étape 2 : on écrit l'abonnement dans channels.json. */
+async function sAbonner(categorie) {
+  const c = chaineAChoisir;
+  if (!c || !categorie) return toast("Choisis une catégorie");
+  history.back();
+  toast(`Abonnement à ${c.titre}…`);
+  try {
+    await modifierChaines((cfg) => {
+      cfg.chaines = cfg.chaines.filter((e) => e.chaine !== c.id);
+      cfg.chaines.push({ chaine: c.id, categorie });
+      cfg.observation = (cfg.observation ?? []).filter((x) => x !== c.id);   // elle quitte « observation »
+    }, `Mes Chaînes : abonnement à ${c.titre}`);
+    enAttente.ajouts.add(c.id); enAttente.retraits.delete(c.id);
+    toast(`Abonné à ${c.titre} ✓ Ses vidéos arrivent dans ton fil d'ici 2 minutes`);
+    attendreNouveauFil();
+  } catch (e) { toast(e.message); }
+}
+
+/** Se désabonner : on retire la chaîne de channels.json, et ses vidéos disparaissent tout de suite. */
+async function seDesabonner(ch) {
+  const fiche = etat.chaines.get(ch);
+  const titre = fiche?.titre ?? "cette chaîne";
+  toast(`Désabonnement de ${titre}…`);
+  try {
+    await modifierChaines((cfg) => {
+      // La chaîne peut être notée par son @pseudo (« source ») ou par son identifiant UC…
+      cfg.chaines = cfg.chaines.filter((e) => e.chaine !== ch && e.chaine !== fiche?.source);
+    }, `Mes Chaînes : désabonnement de ${titre}`);
+    enAttente.retraits.add(ch); enAttente.ajouts.delete(ch);
+    if (etat.donnees) {
+      etat.donnees.videos = etat.donnees.videos.filter((v) => v.ch !== ch);
+      etat.donnees.shorts = etat.donnees.shorts.filter((v) => v.ch !== ch);
+    }
+    toast(`Désabonné de ${titre}`);
+    afficher();
+  } catch (e) { toast(e.message); }
+}
+
+/** Ajout depuis les réglages : @pseudo ou lien. Le robot trouve lui-même l'identifiant. */
+async function ajouterChaine() {
+  const texte = $("#r-nouvelle").value.trim();
+  if (!texte) return toast("Tape le @pseudo ou colle le lien de la chaîne");
+  const propre = texte.match(/@[\w.-]+/)?.[0] ?? texte.match(/UC[\w-]{22}/)?.[0] ?? texte;
+  history.back();
+  try {
+    await modifierChaines((cfg) => { cfg.chaines.push({ chaine: propre, categorie: "Autres" }); }, `Mes Chaînes : abonnement à ${propre}`);
+    toast(`${propre} ajoutée (catégorie « Autres ») ✓ Fil mis à jour d'ici 2 minutes`);
+    attendreNouveauFil();
+  } catch (e) { toast(e.message); }
+}
+
+/** Relance le robot GitHub (bouton « Run workflow », mais depuis l'appli). */
+async function demanderMiseAJour(avecMessage = true) {
+  try {
+    await gh("/actions/workflows/site.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main" }) });
+    if (avecMessage) toast("Robot relancé : nouvelles vidéos d'ici 1 à 2 minutes");
+    attendreNouveauFil();
+  } catch (e) { if (avecMessage) toast(e.message); }
+}
+
+/** Regarde toutes les 20 s si le robot a publié un nouveau fil (pendant 4 min au plus). */
+let attente = null;
+function attendreNouveauFil() {
+  const avant = etat.donnees?.genere;
+  let essais = 0;
+  clearInterval(attente);
+  attente = setInterval(async () => {
+    if (++essais > 12) return clearInterval(attente);
+    try {
+      const d = await (await fetch(`feed.json?t=${Date.now()}`)).json();
+      if (d.genere !== avant) {
+        clearInterval(attente);
+        enAttente.ajouts.clear(); enAttente.retraits.clear();
+        await charger();
+        toast("Fil mis à jour ✓");
+      }
+    } catch { /* on réessaiera */ }
+  }, 20000);
 }
 
 // 👎 : on ne veut plus voir cette chaîne dans Découvrir.
@@ -737,6 +994,9 @@ document.addEventListener("click", async (e) => {
     if (m === "chaine") { etat.onglet = "fil"; etat.filtre = "ch:" + w.ch; scrollTo(0, 0); }
     if (m === "youtube") window.open(`https://www.youtube.com/watch?v=${w.id}`, "_blank", "noopener");
     if (m === "partager") partager(w);
+    if (m === "desabonner") seDesabonner(w.ch);
+    // La feuille se ferme de façon asynchrone : on attend un peu avant d'ouvrir celle des catégories.
+    if (m === "abonner") return setTimeout(() => choisirCategorie(w), 150);
     setTimeout(afficher, 50);
     return;
   }
@@ -744,7 +1004,10 @@ document.addEventListener("click", async (e) => {
   switch (el.dataset.action) {
     case "lire": if (v) lire(v, listeAffichee); break;
     case "menu": if (v) menuVideo(v); break;
-    case "pouce-haut": if (v) suivreChaine(v); break;
+    case "pouce-haut": if (v) choisirCategorie(v); break;
+    case "choisir-categorie": sAbonner(el.dataset.cat ?? $("#r-categorie")?.value.trim()); break;
+    case "retirer-chaine": history.back(); seDesabonner(el.dataset.ch); break;
+    case "ajouter-chaine": ajouterChaine(); break;
     case "pouce-bas": if (v) refuserChaine(v); break;
     case "voir-plus": etat.limite += PAR_PAGE; afficher(); break;
     case "basculer-vues": etat.masquerVues = !etat.masquerVues; memoire.ecrire("masquerVues", etat.masquerVues); afficher(); break;
@@ -795,7 +1058,9 @@ addEventListener("touchend", async (e) => {
     roue.style.transform = "translateY(20px)";
     roue.classList.add("tourne");
     await charger();
-    toast("Fil à jour");
+    const age = Date.now() - new Date(etat.donnees?.genere ?? 0);
+    if (etat.jeton && age > 10 * 60000) demanderMiseAJour();     // fil un peu vieux : on relance le robot
+    else toast("Fil à jour");
   }
   roue.classList.remove("tourne");
   roue.style.transform = "";

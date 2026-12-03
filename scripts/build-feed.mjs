@@ -161,7 +161,8 @@ await parPaquets(aTraiter, 6, async (c) => {
   const r = await videosDe(info.id);
   if (!r) { erreurs.push(`${c.texte} : flux RSS indisponible`); return; }
 
-  const fiche = { id: info.id, titre: r.titre, avatar: info.avatar, categorie: c.categorie, observation: c.observation };
+  // « source » = la chaîne telle qu'écrite dans channels.json (ex. « @Micode ») : l'appli s'en sert pour la retirer.
+  const fiche = { id: info.id, source: c.texte, titre: r.titre, avatar: info.avatar, categorie: c.categorie, observation: c.observation };
   chaines.push(fiche);
   // Chaque vidéo garde l'identifiant de sa chaîne : l'appli retrouve nom, avatar et catégorie avec.
   const marquer = (v) => ({ ...v, ch: info.id });
